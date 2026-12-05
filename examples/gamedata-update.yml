@@ -1,0 +1,42 @@
+# Copyright 2026 ETF2L Contributors, davenonymous
+#
+# An example workflow for a repository with gamedata files and their recipes
+# (<name>.txt and <name>.recipes.toml next to each other): copy it to
+# .github/workflows/. Every six hours it opens or updates a pull request with
+# the values of the current TF2 build; pushes and pull requests are checked
+# against that build.
+name: Gamedata
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  update:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # One update at a time: they all rewrite the same pull request branch.
+    concurrency:
+      group: gamedata-recipes-update
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: etf2l/mm-gamedata-recipes@v1
+
+  check:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: etf2l/mm-gamedata-recipes@v1
+        with:
+          mode: check

@@ -1,0 +1,92 @@
+# Copyright 2026 ETF2L Contributors, davenonymous
+#
+# Builds gamedata-check with scripts/build-release.sh as release.yml does
+# (static, and runs the tests), builds the plugin for 32-bit and 64-bit
+# with scripts/build-plugin-release.sh as release.yml does, tests the
+# action's scripts, and lints the shell scripts and the workflows with pinned
+# versions of shellcheck and actionlint.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gamedata-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build gamedata-check as a release does and run the tests
+        run: scripts/build-release.sh "$RUNNER_TEMP/release-files"
+
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the 32-bit toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib
+
+      - name: Build the plugin as a release does
+        run: scripts/build-plugin-release.sh "$RUNNER_TEMP/release-files"
+
+  action-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the action's scripts
+        run: |
+          status=0
+          for test in tests/action/*_test.sh; do
+            echo "== $test"
+            "$test" || status=1
+          done
+          exit "$status"
+
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck and actionlint
+        run: |
+          tools="$RUNNER_TEMP/lint-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -fsSL -o shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_SHA256  shellcheck.tar.xz" | sha256sum -c --quiet -
+          tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v$SHELLCHECK_VERSION/shellcheck"
+          curl -fsSL -o actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  actionlint.tar.gz" | sha256sum -c --quiet -
+          tar -xzf actionlint.tar.gz actionlint
+          echo "$tools" >>"$GITHUB_PATH"
+
+      - name: shellcheck
+        run: shellcheck action/*.sh scripts/*.sh tests/action/*.sh
+
+      # actionlint runs shellcheck on the run: scripts as well.
+      - name: actionlint
+        run: actionlint .github/workflows/*.yml examples/gamedata-update.yml

@@ -1,0 +1,123 @@
+# Copyright 2026 ETF2L Contributors, davenonymous
+#
+# Builds a static gamedata-check for every version tag vX.Y.Z, which must be
+# the project version in CMakeLists.txt, with scripts/build-release.sh (as
+# ci.yml does, the tests included), and the Metamod:Source plugin for 32-bit
+# and 64-bit with scripts/build-plugin-release.sh, each packed with the
+# notices of the third-party code built into it, attests the build
+# provenance of both archives and attaches them to the tag's release. Only then, and only when the
+# tag is the highest of its major version, is the major tag (v1 for v1.2.3)
+# moved to the same commit: v1 has no release of its own, the action finds the release of
+# the vX.Y.Z tag at the commit of its ref. Releases run one at a time.
+#
+# The build runs third-party code (CMake fetches and builds the dependencies)
+# and gets a read-only token only; the release job, which may write, runs
+# nothing but the attestation and gh on the built file.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag's form
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not a release tag vX.Y.Z"
+            exit 1
+          fi
+
+      - name: Build gamedata-check and run the tests
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(scripts/build-release.sh "$RUNNER_TEMP/release-files")"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::$TAG is not the project version in CMakeLists.txt ($version)"
+            exit 1
+          fi
+
+      - name: Install the 32-bit toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib
+
+      - name: Build the plugin
+        run: scripts/build-plugin-release.sh "$RUNNER_TEMP/release-files"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release-files
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      # The names scripts/build-release.sh and scripts/build-plugin-release.sh
+      # give gamedata-check and the plugin's archive; the build job made sure
+      # the tag is v<project version>.
+      - name: Name the release files
+        run: |
+          echo "ASSET=gamedata-check-${TAG#v}-linux-x86_64.tar.gz" >>"$GITHUB_ENV"
+          echo "PLUGIN_ASSET=gamedata_recipes_mm-${TAG#v}-linux.tar.gz" >>"$GITHUB_ENV"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+
+      # Before the release exists, so that every published file has its
+      # attestation, which the action verifies.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ env.ASSET }}
+            ${{ env.PLUGIN_ASSET }}
+
+      - name: Release the version tag
+        run: gh release create "$TAG" "$ASSET" "$PLUGIN_ASSET" --title "$TAG" --generate-notes --verify-tag
+
+      - name: Move the major tag
+        run: |
+          major="${TAG%%.*}"
+          # A fix for an older minor version must not move the major tag back.
+          highest="$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/$major." --jq '.[].ref | ltrimstr("refs/tags/")' \
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [[ "$highest" != "$TAG" ]]; then
+            echo "::notice::$major stays where it is: $highest is a higher $major release than $TAG"
+            exit 0
+          fi
+          commit="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          existing="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$major" --jq ".[] | select(.ref == \"refs/tags/$major\") | .ref")"
+          if [[ -n "$existing" ]]; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$major" -f sha="$commit" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$major" -f sha="$commit" >/dev/null
+          fi
+          echo "$major is at $TAG ($commit)"

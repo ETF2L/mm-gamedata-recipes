@@ -1,0 +1,6 @@
+# Copyright 2026 ETF2L Contributors, davenonymous
+#
+# The scripts source files next to them (action/lib.sh): shellcheck follows
+# them from the script's directory, without -x.
+source-path=SCRIPTDIR
+external-sources=true

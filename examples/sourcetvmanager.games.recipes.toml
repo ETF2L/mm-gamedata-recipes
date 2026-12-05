@@ -1,0 +1,143 @@
+# Copyright 2026 ETF2L Contributors, davenonymous
+#
+# Example recipes for the "Offsets" and the "CHLTVServer::m_DemoRecorder"
+# address of the "tf" section of SourceTV Manager's sourcetvmanager.games.txt
+# (https://github.com/peace-maker/sourcetvmanager). Put this file next to
+# sourcetvmanager.games.txt. They give its "linux" and "linux64" values on the
+# server binaries of 2026-11-28, and its "linux" offsets on the 32-bit
+# binaries of builds from 2023-07 on as well. The address's read was 12 on
+# 32-bit until the engine of 2026-11-23, which is built as position
+# independent code and reads it at 24; the recipe gives both. The file's
+# other game sections ("#default", "left4dead", ...) have values of the same
+# names, which these TF2 recipes do not fit: they apply to "tf" only.
+
+games = ["tf"]
+
+# Vtable indices. CBaseClient and IClient have unrelocated words in their
+# vtables (pure virtual functions, no typeinfo), so the client's methods are
+# looked up in CHLTVClient, the class SourceTV Manager hooks.
+
+["CBaseClient::FireGameEvent"]
+library = "engine"
+vtable = "CHLTVClient"
+method = "_ZN11CBaseClient13FireGameEventEP10IGameEvent"
+
+["CBaseClient::Disconnect"]
+library = "engine"
+vtable = "CHLTVClient"
+method = "_ZN11CBaseClient10DisconnectEPKcz"
+
+["CBaseClient::ExecuteStringCommand"]
+# CHLTVClient overrides it.
+library = "engine"
+vtable = "CHLTVClient"
+method = "_ZN11CHLTVClient20ExecuteStringCommandEPKc"
+
+["CGameClient::ClientPrintf"]
+# Neither CGameClient nor CHLTVClient overrides it.
+library = "engine"
+vtable = "CHLTVClient"
+method = "_ZN11CBaseClient12ClientPrintfEPKcz"
+
+["CBaseClient::ActivatePlayer"]
+library = "engine"
+vtable = "CHLTVClient"
+method = "_ZN11CBaseClient14ActivatePlayerEv"
+
+["CNetChan::SendNetMsg"]
+library = "engine"
+vtable = "CNetChan"
+method = "_ZN8CNetChan10SendNetMsgER11INetMessagebb"
+
+# The CHLTVServer indices are those of its IServer part, a secondary vtable
+# laid out like CBaseServer's primary one, which has the same slots.
+
+["CBaseServer::BroadcastPrintf"]
+library = "engine"
+vtable = "CBaseServer"
+method = "_ZN11CBaseServer15BroadcastPrintfEPKcz"
+
+["CHLTVServer::ConnectClient"]
+library = "engine"
+vtable = "CBaseServer"
+method = "_ZN11CBaseServer13ConnectClientER8netadr_siiiiPKcS3_S3_i"
+
+["CHLTVServer::RejectConnection"]
+library = "engine"
+vtable = "CBaseServer"
+method = "_ZN11CBaseServer16RejectConnectionERK8netadr_siPKc"
+
+["CHLTVServer::GetChallengeType"]
+library = "engine"
+vtable = "CBaseServer"
+method = "_ZN11CBaseServer16GetChallengeTypeER8netadr_s"
+
+["CHLTVServer::Shutdown"]
+library = "engine"
+vtable = "CBaseServer"
+method = "_ZN11CBaseServer8ShutdownEv"
+
+# Member offsets.
+
+["CBaseClient::m_NetChannel"]
+# GetNetChannel returns it.
+library = "engine"
+function = "_ZN11CBaseClient13GetNetChannelEv"
+pattern = '^mov [er]ax, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
+
+["IServer_from_CHLTVServer"]
+# GetBaseServer returns the CBaseServer (IServer) part of the CHLTVServer.
+library = "engine"
+function = "_ZN11CHLTVServer13GetBaseServerEv"
+pattern = '^(?:add eax, |lea rax, \[rdi\+)(0x[0-9a-f]+)\]?\nret$'
+
+["CHLTVDemoRecorder_BaseOffset"]
+# The "CHLTVServer::m_DemoRecorder" address reads the recorder's offset in
+# CHLTVServer::Shutdown, which counts from the CHLTVServer; SourceTV Manager
+# holds its IServer part, so this is the same distance as above.
+library = "engine"
+function = "_ZN11CHLTVServer13GetBaseServerEv"
+pattern = '^(?:add eax, |lea rax, \[rdi\+)(0x[0-9a-f]+)\]?\nret$'
+
+# The CHLTVDirector offsets count from its IHLTVDirector part, the pointer the
+# server's "HLTVDirector001" interface gives, 12 bytes (24 on 64-bit) into the
+# CHLTVDirector, as the names of its non-virtual thunks (_ZThn12_, _ZThn24_)
+# show. The functions read count from the CHLTVDirector, so that distance is
+# taken off. The thunks themselves do not do: until 2023 they only adjust the
+# pointer and jump to the function.
+
+["CHLTVDirector::m_iPVSEntity"]
+# GetPVSEntity returns it.
+library = "server"
+function = "_ZN13CHLTVDirector12GetPVSEntityEv"
+pattern = '^mov eax, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
+linux = { add = -12 }
+linux64 = { add = -24 }
+
+["CHLTVDirector::m_vPVSOrigin"]
+# GetPVSOrigin returns the Vector: through the hidden pointer in eax on
+# 32-bit, in xmm0 (x and y) and xmm1 (z) on 64-bit.
+library = "server"
+function = "_ZN13CHLTVDirector12GetPVSOriginEv"
+linux = { pattern = '^mov \w+, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nmov \[eax\], ', add = -12 }
+linux64 = { pattern = '^movq xmm0, qword ptr \[rdi\+(0x[0-9a-f]+)\]$', add = -24 }
+
+["CHLTVDirector::m_nNextShotTick"]
+# StartDelayMessage returns while m_nNextShotTick > gpGlobals->tickcount
+# (tickcount at 0x18).
+library = "server"
+function = "_ZN13CHLTVDirector17StartDelayMessageEv"
+pattern = 'mov \w+, \[\w+\+0x18\]\ncmp \[\w+\+(0x[0-9a-f]+)\], \w+$'
+linux = { add = -12 }
+linux64 = { add = -24 }
+
+# Address reads.
+
+["CHLTVServer::m_DemoRecorder"]
+# Shutdown stops the recorder first: the offset of m_DemoRecorder is the
+# displacement of the lea (32-bit) or the immediate of the add (64-bit) that
+# makes its this pointer.
+library = "engine"
+function = "_ZN11CHLTVServer8ShutdownEv"
+value = "operand"
+pattern = '^(?:lea \w+, \[\w+\+|add rdi, )(0x[0-9a-f]+)\]?\n(?:.*\n){0,2}?call _ZN17CHLTVDemoRecorder13StopRecordingEv$'

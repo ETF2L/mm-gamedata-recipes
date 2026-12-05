@@ -1,0 +1,11 @@
+build/
+build-*/
+/dist/
+compile_commands.json
+.cache/
+.claude/
+references/
+CLAUDE.md
+/build.sh
+/server/
+/.dockerignore

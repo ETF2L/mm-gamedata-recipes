@@ -1,0 +1,157 @@
+# Copyright 2026 ETF2L Contributors, davenonymous
+name: Gamedata recipes
+description: >-
+  Computes the Linux values of SourceMod gamedata files from the current TF2 dedicated server and opens a pull
+  request with them (update mode), or fails when they differ (check mode).
+branding:
+  icon: refresh-cw
+  color: orange
+
+inputs:
+  mode:
+    description: "update: write the values and open or update a pull request. check: only compare, fail on differences or failed recipes."
+    default: update
+  files:
+    description: "Shell patterns, one per line, matched against the gamedata files' paths relative to the repository's root, without a leading ./ (a * also matches /). Default: every <name>.txt with a <name>.recipes.toml next to it."
+    default: ""
+  token:
+    description: "Token for downloading and verifying gamedata-check and opening the pull request. Pull requests opened with the default GITHUB_TOKEN trigger no workflows."
+    default: ${{ github.token }}
+  pr-branch:
+    description: The branch of the rolling pull request, rewritten on every run.
+    default: gamedata-recipes/update
+
+outputs:
+  manifest:
+    description: The manifest ID of depot 232256 the values were computed from.
+    value: ${{ steps.manifest.outputs.manifest }}
+  result:
+    description: "ok, differs or failed (the state before writing in update mode: differs never occurs there, written values count as ok)."
+    value: ${{ steps.check.outputs.result }}
+  changed:
+    description: "update mode: true when gamedata files changed."
+    value: ${{ steps.pr.outputs.changed }}
+  pull-request:
+    description: "update mode: the URL of the opened or updated pull request."
+    value: ${{ steps.pr.outputs.pull-request }}
+
+runs:
+  using: composite
+  # Every step runs a script of action/; the paths in the work directory come
+  # from the first step's outputs.
+  steps:
+    - name: Check the runner and the inputs
+      id: paths
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: '"$GITHUB_ACTION_PATH/action/preflight.sh" "$MODE" "$RUNNER_TEMP/gamedata-recipes"'
+
+    - name: Fetch gamedata-check
+      id: tool
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+        TOOL_DIR: ${{ steps.paths.outputs.tool-dir }}
+      run: '"$GITHUB_ACTION_PATH/action/fetch-tool.sh" "$TOOL_DIR"'
+
+    - name: Read the cache keys of DepotDownloader and the binaries
+      id: cache-keys
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" cache-keys'
+
+    # Restore and save instead of actions/cache, which saves only when the job
+    # succeeds: the runs that fail are those after a game update, and their
+    # downloads are the ones worth keeping.
+    - name: Restore DepotDownloader
+      id: depotdownloader-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.paths.outputs.depotdownloader }}
+        key: gamedata-recipes-depotdownloader-${{ steps.cache-keys.outputs.depotdownloader }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Install DepotDownloader
+      if: steps.depotdownloader-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DD_DIR: ${{ steps.paths.outputs.depotdownloader }}
+      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" install "$DD_DIR"'
+
+    - name: Save DepotDownloader
+      if: steps.depotdownloader-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.paths.outputs.depotdownloader }}
+        key: ${{ steps.depotdownloader-cache.outputs.cache-primary-key }}
+
+    - name: Read the current server build
+      id: manifest
+      shell: bash
+      env:
+        DD_DIR: ${{ steps.paths.outputs.depotdownloader }}
+      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" manifest "$DD_DIR"'
+
+    - name: Restore the server binaries
+      id: server-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.paths.outputs.server }}
+        key: gamedata-recipes-tf2-232256-${{ steps.manifest.outputs.manifest }}-${{ steps.cache-keys.outputs.binaries }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Download the server binaries
+      if: steps.server-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DD_DIR: ${{ steps.paths.outputs.depotdownloader }}
+        SERVER_DIR: ${{ steps.paths.outputs.server }}
+        MANIFEST: ${{ steps.manifest.outputs.manifest }}
+      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" download "$DD_DIR" "$SERVER_DIR" "$MANIFEST"'
+
+    - name: Save the server binaries
+      if: steps.server-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.paths.outputs.server }}
+        key: ${{ steps.server-cache.outputs.cache-primary-key }}
+
+    - name: Verify the server binaries
+      shell: bash
+      env:
+        SERVER_DIR: ${{ steps.paths.outputs.server }}
+      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" verify "$SERVER_DIR"'
+
+    - name: Run gamedata-check
+      id: check
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        MODE: ${{ inputs.mode }}
+        TOOL: ${{ steps.tool.outputs.path }}
+        SERVER_DIR: ${{ steps.paths.outputs.server }}
+        MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        REPORT: ${{ steps.paths.outputs.report }}
+        CHECKED_FILES: ${{ steps.paths.outputs.checked-files }}
+      run: |
+        "$GITHUB_ACTION_PATH/action/run-check.sh" run "$MODE" "$TOOL" "$SERVER_DIR" "$MANIFEST" "$REPORT" \
+          "$CHECKED_FILES"
+
+    - name: Open or update the pull request
+      id: pr
+      if: inputs.mode == 'update'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR_BRANCH: ${{ inputs.pr-branch }}
+        MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        REPORT: ${{ steps.paths.outputs.report }}
+        CHECKED_FILES: ${{ steps.check.outputs.checked-files }}
+      run: '"$GITHUB_ACTION_PATH/action/open-pr.sh" "$PR_BRANCH" "$MANIFEST" "$REPORT" "$CHECKED_FILES"'
+
+    - name: Verdict
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        RESULT: ${{ steps.check.outputs.result }}
+      run: '"$GITHUB_ACTION_PATH/action/run-check.sh" verdict "$MODE" "$RESULT"'
