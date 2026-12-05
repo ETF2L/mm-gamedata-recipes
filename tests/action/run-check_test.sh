@@ -118,8 +118,10 @@ fails_without_a_gamedata_file() {
 gives_the_verdict() {
 	local status
 	"$ACTION_DIR/run-check.sh" verdict update ok >/dev/null
-	"$ACTION_DIR/run-check.sh" verdict update differs >/dev/null
 	"$ACTION_DIR/run-check.sh" verdict check ok >/dev/null
+	status=0
+	"$ACTION_DIR/run-check.sh" verdict update differs >/dev/null || status=$?
+	check_eq "$status" 1 "update mode, keys of every platform differ"
 	status=0
 	"$ACTION_DIR/run-check.sh" verdict check differs >/dev/null || status=$?
 	check_eq "$status" 1 "check mode, values differ"

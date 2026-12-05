@@ -17,11 +17,13 @@
 # matching files are checked. The result (ok, differs or failed) is printed
 # on stdout and set as the step output "result", the absolute path of
 # <checked-files> as "checked-files". All four binaries must be in
-# <server-dir>: a value skipped for want of one counts as failed.
+# <server-dir>: a value skipped for want of one counts as failed. In update
+# mode the result is differs only when a key without a platform differs:
+# it holds the value of every platform and is never written.
 #
 #   run-check.sh verdict <update|check> <result>
 #
-# Fails when recipes failed, and in check mode when values differ.
+# Fails when recipes failed or values differ.
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -112,6 +114,10 @@ run_check() {
 			echo "> [!WARNING]"
 			echo "> Recipes failed or were skipped on this build: their values were left as they are and need a look by hand."
 			echo
+		elif [[ "$result" == differs && "$mode" == update ]]; then
+			echo "> [!WARNING]"
+			echo "> Keys without a platform differ from this build. They hold the value of every platform, Windows included, so they are never written and need a look by hand."
+			echo
 		fi
 		printf '%s%s' "$failed_sections" "$other_sections"
 	} >"$report"
@@ -133,6 +139,9 @@ verdict() {
 	esac
 	if [[ "$result" == failed ]]; then
 		fail "Recipes failed on this build, see the job summary"
+	fi
+	if [[ "$mode" == update && "$result" == differs ]]; then
+		fail "Keys without a platform differ from this build and are never written, see the job summary"
 	fi
 	if [[ "$mode" == check && "$result" != ok ]]; then
 		fail "The gamedata values differ from this build, see the job summary"

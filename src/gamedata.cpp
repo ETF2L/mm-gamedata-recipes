@@ -228,6 +228,10 @@ public:
 	}
 
 	void key_value(const std::vector<std::string> &path, const Token &key, const Token &value) {
+		if (path.size() == 3 && path[0] == "Games" && path[2] == "Keys") {
+			add_single_value(Section::Keys, {path[1], key.text, {}, value.text, KeyFields{}}, value);
+			return;
+		}
 		if (path.size() < 4 || path[0] != "Games") {
 			return;
 		}
@@ -235,8 +239,9 @@ public:
 		const std::string &section = path[2];
 		const std::string &name = path[3];
 		if (path.size() == 4 && section == "Offsets") {
-			offsets_.push_back({{game, name, key.text, value.text, OffsetFields{}}, value.begin, value.end});
-			order_.push_back({Section::Offsets, offsets_.size() - 1});
+			add_single_value(Section::Offsets, {game, name, key.text, value.text, OffsetFields{}}, value);
+		} else if (path.size() == 4 && section == "Keys") {
+			add_single_value(Section::Keys, {game, name, key.text, value.text, KeyFields{}}, value);
 		} else if (path.size() == 4 && section == "Signatures") {
 			signatures_.push_back({game, name, key.text, value.text});
 		} else if (path.size() == 4 && section == "MemPatches") {
@@ -252,8 +257,8 @@ public:
 	std::vector<LocatedEntry> entries() const {
 		std::vector<LocatedEntry> result;
 		for (const auto &[section, index] : order_) {
-			if (section == Section::Offsets) {
-				result.push_back(offsets_[index]);
+			if (section == Section::Offsets || section == Section::Keys) {
+				result.push_back(single_values_[index]);
 				continue;
 			}
 			if (section == Section::Addresses) {
@@ -282,11 +287,16 @@ private:
 		std::string game, name, platform, value;
 	};
 
-	std::vector<LocatedEntry> offsets_;
+	std::vector<LocatedEntry> single_values_; // of Offsets and Keys, whose entry is its value
 	std::vector<PatchEntry> patches_;
 	std::vector<AddressEntry> addresses_;
 	std::vector<SignatureValue> signatures_;
 	std::vector<std::pair<Section, std::size_t>> order_; // (section, index in its list)
+
+	void add_single_value(Section section, OffsetEntry entry, const Token &value) {
+		single_values_.push_back({std::move(entry), value.begin, value.end});
+		order_.push_back({section, single_values_.size() - 1});
+	}
 
 	// One entry per platform section of the Address, when the platform's
 	// first "read" or "offset" stands in it: what SourceMod sees on that
@@ -390,6 +400,8 @@ const char *section_key(Section section) {
 		return "MemPatches";
 	case Section::Addresses:
 		return "Addresses";
+	case Section::Keys:
+		return "Keys";
 	}
 	return "";
 }
@@ -445,6 +457,9 @@ std::string GamedataFile::with_values(const std::vector<NewValue> &new_values) c
 		if (before(entry, entries_.data()) || !before(entry, entries_.data() + entries_.size())) {
 			throw GamedataError("a new value is for an entry of another gamedata file");
 		}
+		if (entry->is_for_every_platform()) {
+			throw GamedataError("the key " + entry->name + " holds the value of every platform, so it is not written");
+		}
 		const auto index = static_cast<std::size_t>(entry - entries_.data());
 		replacements.push_back({spans_[index], format_like(entry->value, new_value.value)});
 	}
@@ -467,7 +482,10 @@ std::string render_override_entry(const NewValue &new_value) {
 	const std::string number = quoted(std::to_string(new_value.value));
 	const std::string open = "\t\t\t" + quoted(entry.name) + "\n\t\t\t{\n";
 	const std::string close = "\t\t\t}\n";
-	if (std::holds_alternative<OffsetFields>(entry.fields)) {
+	if (entry.is_for_every_platform()) {
+		return "\t\t\t" + quoted(entry.name) + "\t" + number + "\n";
+	}
+	if (std::holds_alternative<OffsetFields>(entry.fields) || std::holds_alternative<KeyFields>(entry.fields)) {
 		return open + "\t\t\t\t" + quoted(entry.platform) + "\t" + number + "\n" + close;
 	}
 	std::string keys;
@@ -500,7 +518,7 @@ std::string render_override(const std::vector<std::string> &header_lines, const 
 	}
 	for (const auto &game : games) {
 		text += "\t" + quoted(game) + "\n\t{\n";
-		for (const Section section : {Section::Offsets, Section::MemPatches, Section::Addresses}) {
+		for (const Section section : {Section::Offsets, Section::MemPatches, Section::Addresses, Section::Keys}) {
 			std::string entries;
 			for (const auto &value : values) {
 				if (value.entry->game == game && value.entry->section() == section) {

@@ -82,7 +82,7 @@ CheckedValue judge(const Outcome &outcome) {
 std::vector<NewValue> CheckResult::changed_values() const {
 	std::vector<NewValue> changed;
 	for (const auto &value : values) {
-		if (value.verdict == CheckedValue::Verdict::Differs) {
+		if (value.verdict == CheckedValue::Verdict::Differs && !value.entry->is_for_every_platform()) {
 			changed.push_back({value.entry, *value.computed});
 		}
 	}

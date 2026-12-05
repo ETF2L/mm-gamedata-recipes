@@ -124,23 +124,29 @@ std::vector<SelectedEntry> select_entries(const std::vector<OffsetEntry> &entrie
 	std::vector<SelectedEntry> selected;
 	for (const auto &entry : entries) {
 		const auto recipe = recipe_by_name.find(entry.name);
-		const auto platform = parse_platform(entry.platform);
-		if (recipe == recipe_by_name.end() || !recipe->second->applies_to_game(entry.game) || !platform ||
-		    platforms.count(*platform) == 0) {
+		if (recipe == recipe_by_name.end() || !recipe->second->applies_to_game(entry.game)) {
 			continue;
 		}
-		const auto steps = recipe->second->steps.find(*platform);
-		if (steps == recipe->second->steps.end()) {
-			continue;
+		// std::set keeps the platforms in order: linux before linux64.
+		std::set<Platform> entry_platforms;
+		if (entry.is_for_every_platform()) {
+			entry_platforms = platforms;
+		} else if (const auto platform = parse_platform(entry.platform); platform && platforms.count(*platform) != 0) {
+			entry_platforms = {*platform};
 		}
-		selected.push_back({&entry, *platform, &steps->second});
+		for (const Platform platform : entry_platforms) {
+			const auto steps = recipe->second->steps.find(platform);
+			if (steps != recipe->second->steps.end()) {
+				selected.push_back({&entry, platform, &steps->second});
+			}
+		}
 	}
 	return selected;
 }
 
 std::optional<std::string> recipe_problem(const OffsetEntry &entry, const std::vector<Step> &steps) {
 	const Section section = entry.section();
-	if (section == Section::Offsets) {
+	if (section == Section::Offsets || section == Section::Keys) {
 		return std::nullopt;
 	}
 	const bool is_patch = section == Section::MemPatches;

@@ -26,7 +26,7 @@ outputs:
     description: The manifest ID of depot 232256 the values were computed from.
     value: ${{ steps.manifest.outputs.manifest }}
   result:
-    description: "ok, differs or failed (the state before writing in update mode: differs never occurs there, written values count as ok)."
+    description: "ok, differs or failed (the state before writing in update mode: written values count as ok there, so differs means a key without a platform differs, which is never written)."
     value: ${{ steps.check.outputs.result }}
   changed:
     description: "update mode: true when gamedata files changed."

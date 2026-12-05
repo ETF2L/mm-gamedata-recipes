@@ -45,13 +45,21 @@ vtable  = "CNetChan"
 method  = "_ZN8CNetChan10SendNetMsgER11INetMessagebb"
 ```
 
-The name is matched against all three sections the tools understand:
+The name is matched against all four sections the tools understand:
 
 | Gamedata section | What the recipe computes |
 |---|---|
 | `"Offsets"` | the offset's value |
 | `"MemPatches"` (SourceScramble) | the `"offset"` of the patch, see [Memory patches and addresses](mempatches-and-addresses.md) |
 | `"Addresses"` | the first `"read"` or `"offset"`, see [Memory patches and addresses](mempatches-and-addresses.md) |
+| `"Keys"` | the key's value, read as a number like an offset |
+
+**Keys come in two forms.** A key with platform sections, `"CTakeDamageInfo::m_flDamage" { "linux" "48" }`, is
+handled like an offset. A key without them, `"CTakeDamageInfo::m_flDamage" "48"`, holds one value for every platform,
+Windows included. It is checked on `linux` and on `linux64`, wherever its recipe has steps, but never written into
+the gamedata file, since a value computed from the Linux binaries would change the Windows one as well: when it
+differs, `gamedata-check --write` and the GitHub Action report it and leave the number to you. The
+[plugin](plugin.md) does put it into its override, which only its own server reads.
 
 A recipe applies to every game section of the gamedata file (`"tf"`, `"#default"`, ...) unless you limit it with
 [`games`](#game-sections-games).

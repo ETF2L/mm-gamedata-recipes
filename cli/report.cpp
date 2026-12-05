@@ -41,14 +41,18 @@ std::string display_name(const gr::OffsetEntry &entry) {
 ReportLine line_of(const gr::CheckedValue &value, bool write) {
 	const gr::OffsetEntry &entry = *value.entry;
 	const auto line = [&](ReportLine::Status status, std::string detail) {
-		return ReportLine{status, entry.platform, entry.game, display_name(entry), std::move(detail)};
+		return ReportLine{status, gr::platform_key(value.platform), entry.game, display_name(entry), std::move(detail)};
 	};
 	switch (value.verdict) {
 	case gr::CheckedValue::Verdict::Ok:
 		return line(ReportLine::Status::Ok, entry.value);
-	case gr::CheckedValue::Verdict::Differs:
-		return line(write ? ReportLine::Status::Written : ReportLine::Status::Differs,
-		            entry.value + " -> " + gr::format_like(entry.value, *value.computed));
+	case gr::CheckedValue::Verdict::Differs: {
+		const std::string change = entry.value + " -> " + gr::format_like(entry.value, *value.computed);
+		if (entry.is_for_every_platform()) {
+			return line(ReportLine::Status::Differs, change + " (a key of every platform, never written)");
+		}
+		return line(write ? ReportLine::Status::Written : ReportLine::Status::Differs, change);
+	}
 	case gr::CheckedValue::Verdict::Skipped:
 		return line(ReportLine::Status::Skipped, value.message);
 	case gr::CheckedValue::Verdict::Failed:

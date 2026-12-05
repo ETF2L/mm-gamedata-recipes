@@ -80,8 +80,9 @@ ok       linux64  tf       CBaseClient::m_NetChannel: 224
 ...
 ```
 
-Every `linux` and `linux64` value of the file that has a recipe gets one line. Values without a recipe and values of
-other platforms (`windows`, `windows64`, `mac`) are not mentioned.
+Every `linux` and `linux64` value of the file that has a recipe gets one line. A key without platform sections holds
+the value of every platform; it gets a line for each of `linux` and `linux64` that its recipe covers. Values without
+a recipe and values of other platforms (`windows`, `windows64`, `mac`) are not mentioned.
 
 ## Output format
 
@@ -96,7 +97,7 @@ Each line has five fields:
 | status | `ok`, `differs`, `written`, `skipped` or `failed`, see [Statuses](#statuses) |
 | platform | `linux` or `linux64`; `-` for a recipe without a value |
 | game | The game section of the value: `tf`, `#default` and so on; `-` for a recipe without a value |
-| name | The value's name. Memory patches are shown as `MemPatches/<name>`, addresses as `Addresses/<name>`, offsets with their plain name |
+| name | The value's name. Memory patches are shown as `MemPatches/<name>`, addresses as `Addresses/<name>`, keys as `Keys/<name>`, offsets with their plain name |
 | detail | Depends on the status |
 
 The first three fields are padded to eight characters so that the columns line up. Longer content pushes the rest of
@@ -118,7 +119,7 @@ gamedata-check ~/tf2-server mygame.txt | grep -c '^failed '
 | Status | Meaning | Detail |
 |---|---|---|
 | `ok` | The file's value equals the computed one | the value as written in the file |
-| `differs` | The file's value is out of date | `<old> -> <new>`, the new value in the old one's notation |
+| `differs` | The file's value is out of date | `<old> -> <new>`, the new value in the old one's notation; for a key without platform sections followed by `(a key of every platform, never written)` |
 | `written` | With `--write`: the value differed and has been written | `<old> -> <new>` |
 | `skipped` | A binary the recipe needs is not in `<server-dir>` | which binary is missing |
 | `failed` | The value could not be computed, or the file could not be written | the reason, with every reading when the value has [several recipes](recipes.md#several-recipes-for-one-value) |
@@ -157,6 +158,12 @@ What `--write` changes:
   (`4Ah` becomes, for example, `4Ch`). A negative value gets a sign: `-72`, `-0x48`.
 - **Even when other values failed.** The values that could be computed are written; the failed ones are left as they
   are and reported.
+- **Never a key without platform sections.** It holds the value of every platform, Windows included, so a value
+  computed from the Linux binaries must not replace it. When it differs, it stays `differs`, and the exit code is 1:
+
+  ```
+  differs  linux    tf       Keys/CTakeDamageInfo::m_flDamage: 48 -> 52 (a key of every platform, never written)
+  ```
 
 How the file is written:
 
@@ -206,7 +213,7 @@ non-virtual thunk to CBaseClient::GetNetChannel()
 | Code | Meaning |
 |---|---|
 | 0 | Every value is `ok`, `written` or `skipped` |
-| 1 | At least one value `differs`, none `failed` |
+| 1 | At least one value `differs`, none `failed`. With `--write` only a key without platform sections can differ |
 | 2 | At least one value `failed`, or a file could not be read or parsed, or the command line is wrong |
 
 `skipped` values do not affect the exit code. If you need every value checked, make sure all four binaries are there.

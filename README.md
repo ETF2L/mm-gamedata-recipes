@@ -19,8 +19,8 @@ project lets you write that search down once, as a **recipe**, and have a tool r
   group of that expression.
 
 The same member recipes also find the patch positions of [SourceScramble](https://github.com/nosoop/SMExt-SourceScramble)
-`"MemPatches"` and the first `"read"` of SourceMod `"Addresses"`. Signatures need nothing from this project: SourceMod
-resolves `@symbol` signatures on Linux by itself.
+`"MemPatches"` and the first `"read"` of SourceMod `"Addresses"`, and both kinds compute numbers in `"Keys"`.
+Signatures need nothing from this project: SourceMod resolves `@symbol` signatures on Linux by itself.
 
 ## What you get
 

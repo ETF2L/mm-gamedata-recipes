@@ -147,6 +147,7 @@ See [Memory patches and addresses](mempatches-and-addresses.md) for background.
 | `failed - - <name>: has a recipe but no offset in <file>` | The recipe's name does not match any value of the gamedata file in the game sections it applies to. Check the spelling and the recipe's `games` |
 | `failed ... "<text>" is not a whole number` | The value in the gamedata file is not a number |
 | `failed ... <old> -> <new>, not written: <reason>` | `--write` could not write the file. It is unchanged |
+| `differs ... Keys/<name>: <old> -> <new> (a key of every platform, never written)` | A key without platform sections differs from the binaries. It holds the Windows value too, so change it by hand, or give it platform sections |
 | `failed ... the recipes disagree: #1: <a>; #2: <b>` | A value with several recipes got different results. At least one recipe found the wrong instruction |
 
 A recipe for a value that has only `windows` entries in the gamedata file produces no line at all. Only `linux` and
@@ -172,6 +173,7 @@ These appear as errors in the job log.
 | `GitHub Actions is not permitted to create or approve pull requests` | Turn on the repository setting, see [Requirements](github-action.md#requirements) |
 | `Recipes failed on this build, see the job summary` | At least one value failed or was skipped. The job summary lists them |
 | `The gamedata values differ from this build, see the job summary` | Check mode found out-of-date values. Run update mode, or update them with `gamedata-check --write` |
+| `Keys without a platform differ from this build and are never written, see the job summary` | Update mode found a key without platform sections out of date. Change it by hand, or give it platform sections so that the action can write it |
 | `<path> is not tracked by git, so its computed values are not committed` | A warning: the gamedata file is not committed to the repository |
 
 **The checks of my repository do not run on the action's pull request.** That is how GitHub treats the default token.

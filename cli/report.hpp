@@ -22,7 +22,7 @@ struct ReportLine {
 	Status status;
 	std::string platform; // "-" for a recipe without an entry
 	std::string game;     // likewise
-	std::string name;     // as in the file, "MemPatches/<name>" and "Addresses/<name>" for those sections
+	std::string name;     // as in the file, "<section>/<name>" for MemPatches, Addresses and Keys
 	std::string detail;
 };
 

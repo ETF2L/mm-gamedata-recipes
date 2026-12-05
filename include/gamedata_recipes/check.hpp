@@ -104,7 +104,8 @@ struct CheckResult {
 	CheckResult(const CheckResult &) = delete;
 	CheckResult &operator=(const CheckResult &) = delete;
 
-	// The computed values that differ from the file's.
+	// The computed values that differ from the file's and can be written into
+	// it: a key of every platform cannot (see GamedataFile::with_values).
 	std::vector<NewValue> changed_values() const;
 
 	// Every computed value, whether it differs or not.

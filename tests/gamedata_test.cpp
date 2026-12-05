@@ -217,6 +217,50 @@ void renders_an_override_of_every_section() {
 	CHECK_EQ(text, expected);
 }
 
+// Keys with and without a platform section, after an "OS" key of text.
+const std::string kKeys = "\"Games\" { \"tf\" { \"Keys\" {\n"
+                          "\t\"OS\" { \"linux\" \"linux\" }\n"
+                          "\t\"Info::m_flDamage\" \"48\"\n"
+                          "\t\"Info::m_hAttacker\" { \"linux\" \"40\" \"windows\" \"36\" }\n"
+                          "} } }\n";
+
+void reads_keys_with_and_without_a_platform() {
+	const GamedataFile file = GamedataFile::parse(kKeys);
+	std::vector<std::string> names;
+	for (const auto &entry : file.entries()) {
+		names.push_back(std::string(section_key(entry.section())) + "/" + entry.name + "/" + entry.platform + "=" +
+		                entry.value);
+	}
+	const std::vector<std::string> expected = {"Keys/OS/linux=linux", "Keys/Info::m_flDamage/=48",
+	                                           "Keys/Info::m_hAttacker/linux=40",
+	                                           "Keys/Info::m_hAttacker/windows=36"};
+	CHECK(names == expected);
+	CHECK(find_entry(file.entries(), "Info::m_flDamage", "")->is_for_every_platform());
+	CHECK(!find_entry(file.entries(), "Info::m_hAttacker", "linux")->is_for_every_platform());
+}
+
+void writes_a_key_of_one_platform_but_not_one_of_every_platform() {
+	const GamedataFile file = GamedataFile::parse(kKeys);
+	const auto &entries = file.entries();
+	std::string expected = kKeys;
+	expected.replace(expected.find("\"40\""), 4, "\"44\"");
+	CHECK_EQ(file.with_values({{find_entry(entries, "Info::m_hAttacker", "linux"), 44}}), expected);
+	CHECK_THROWS(file.with_values({{find_entry(entries, "Info::m_flDamage", ""), 52}}), GamedataError,
+	             "the key Info::m_flDamage holds the value of every platform, so it is not written");
+}
+
+void renders_keys_in_an_override_as_they_stand() {
+	const GamedataFile file = GamedataFile::parse(kKeys);
+	const auto &entries = file.entries();
+	const std::string text = render_override({}, {{find_entry(entries, "Info::m_flDamage", ""), 52},
+	                                              {find_entry(entries, "Info::m_hAttacker", "linux"), 44}});
+	const std::string expected = "\"Games\"\n{\n\t\"tf\"\n\t{\n\t\t\"Keys\"\n\t\t{\n"
+	                             "\t\t\t\"Info::m_flDamage\"\t\"52\"\n"
+	                             "\t\t\t\"Info::m_hAttacker\"\n\t\t\t{\n\t\t\t\t\"linux\"\t\"44\"\n\t\t\t}\n"
+	                             "\t\t}\n\t}\n}\n";
+	CHECK_EQ(text, expected);
+}
+
 void formats_values_like_the_old_ones() {
 	CHECK_EQ(format_like("72", 73), std::string("73"));
 	CHECK_EQ(format_like("0x48", 74), std::string("0x4a"));
@@ -234,6 +278,7 @@ void parses_values_like_their_readers() {
 	CHECK_EQ(parse_offset_value(Section::Offsets, "-0x48"), -72L);
 	CHECK_EQ(parse_offset_value(Section::Offsets, "010"), 8L);
 	CHECK_EQ(parse_offset_value(Section::Addresses, "010"), 8L);
+	CHECK_EQ(parse_offset_value(Section::Keys, "0x30"), 48L);
 	CHECK_EQ(parse_offset_value(Section::MemPatches, "48h"), 72L);
 	CHECK_EQ(parse_offset_value(Section::MemPatches, "0x48"), 72L);
 	CHECK_EQ(parse_offset_value(Section::MemPatches, "010"), 10L);
@@ -263,6 +308,9 @@ int main() {
 	RUN_TEST(reads_the_new_values_back);
 	RUN_TEST(refuses_a_new_value_for_an_entry_of_another_file);
 	RUN_TEST(renders_an_override_of_every_section);
+	RUN_TEST(reads_keys_with_and_without_a_platform);
+	RUN_TEST(writes_a_key_of_one_platform_but_not_one_of_every_platform);
+	RUN_TEST(renders_keys_in_an_override_as_they_stand);
 	RUN_TEST(formats_values_like_the_old_ones);
 	RUN_TEST(parses_values_like_their_readers);
 	RUN_TEST(parses_patch_bytes);

@@ -98,9 +98,24 @@ void selects_the_entries_the_recipes_compute() {
 	CHECK_EQ(select_entries(kGamedata.entries(), kRecipes, {Platform::Linux64}).size(), 1u);
 }
 
-void an_offset_takes_any_recipe() {
+void selects_a_key_of_every_platform_on_each_platform() {
+	const GamedataFile file = GamedataFile::parse(R"("Games" { "tf" { "Keys" { "every" "48"  "one" { "linux" "40" } } } })");
+	const auto recipes = parse_recipes("[\"every\"]\n" + kPositionInFunc + "[\"one\"]\n" + kPositionInFunc);
+	std::vector<std::string> names;
+	for (const auto &entry : select_entries(file.entries(), recipes, {Platform::Linux, Platform::Linux64})) {
+		names.push_back(entry.entry->name + "/" + platform_key(entry.platform));
+	}
+	const std::vector<std::string> expected = {"every/linux", "every/linux64", "one/linux"};
+	CHECK(names == expected);
+	CHECK_EQ(select_entries(file.entries(), recipes, {Platform::Linux64}).size(), 1u);
+}
+
+void an_offset_or_a_key_takes_any_recipe() {
 	const auto vtable_steps = steps_of("library = \"engine\"\nvtable = \"A\"\nmethod = \"m\"\n");
 	CHECK(!recipe_problem(entry_named("vtable", "linux"), vtable_steps));
+	const GamedataFile keys = GamedataFile::parse(R"("Games" { "tf" { "Keys" { "every" "48" } } })");
+	CHECK(!recipe_problem(keys.entries().front(), vtable_steps));
+	CHECK(!recipe_problem(keys.entries().front(), steps_of(kPositionInFunc)));
 }
 
 void a_patch_needs_positions_in_its_signatures_function() {
@@ -205,7 +220,8 @@ void lists_recipes_without_an_offset() {
 
 int main() {
 	RUN_TEST(selects_the_entries_the_recipes_compute);
-	RUN_TEST(an_offset_takes_any_recipe);
+	RUN_TEST(selects_a_key_of_every_platform_on_each_platform);
+	RUN_TEST(an_offset_or_a_key_takes_any_recipe);
 	RUN_TEST(a_patch_needs_positions_in_its_signatures_function);
 	RUN_TEST(an_address_needs_an_operand_or_a_position);
 	RUN_TEST(the_steps_of_a_patch_read_one_library);

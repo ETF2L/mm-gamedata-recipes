@@ -40,7 +40,8 @@ The example workflow looks for updates every six hours and checks every push to 
 5. Finds every `<name>.recipes.toml` that git tracks and runs `gamedata-check` on the `<name>.txt` next to it.
 6. Writes the [report](#the-report) to the job summary.
 7. In update mode: opens or updates the pull request.
-8. Fails the job if a recipe failed, and in check mode also if a value differs.
+8. Fails the job if a recipe failed or a value differs. In update mode the only values left to differ are keys
+   without platform sections, which are [never written](recipes.md#tables-and-names).
 
 ## Update mode
 
@@ -53,6 +54,10 @@ only one that is always current.
 
 **What gets committed.** Only the gamedata files the action checked and changed. Recipe files and everything else stay
 as they are. A gamedata file that git does not track gets a warning in the log and is left out of the commit.
+
+**Keys without platform sections are never written.** Such a key holds one value for every platform, Windows
+included. When it differs from the current build, the job fails, and the report says so, so that someone changes it
+by hand. The other values still go into the pull request.
 
 **The pull request** is titled `Update gamedata for TF2 depot manifest <manifest>`. Its description is the report,
 followed by a footer saying that the branch is rewritten on every run.
@@ -149,7 +154,7 @@ with:
 | Output | Meaning |
 |---|---|
 | `manifest` | The manifest ID of depot 232256 the values were computed from |
-| `result` | `ok`, `differs` or `failed`. In update mode, written values count as `ok`, so `differs` never occurs there |
+| `result` | `ok`, `differs` or `failed`. In update mode, written values count as `ok`, so `differs` there means a key without platform sections differs |
 | `changed` | Update mode: `true` when a gamedata file changed, `false` otherwise |
 | `pull-request` | Update mode: the URL of the pull request that was opened or updated. Empty when none was, including when an unchanged update was [declined](#declining-an-update) |
 

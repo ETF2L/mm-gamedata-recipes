@@ -6,13 +6,16 @@
 //   "Offsets"    { "<name>" { "<platform>" "<value>" } }
 //   "MemPatches" { "<name>" { "signature" "<key>"  "<platform>" { "offset" "<value>" ... } } }
 //   "Addresses"  { "<name>" { "<platform>" { "signature" "<key>"  "read" "<value>" ... } } }
+//   "Keys"       { "<name>" { "<platform>" "<value>" } }  or  { "<name>" "<value>" }
 //
 // (all inside "Games" { "<game>" { ... } }). "MemPatches" is the section of
 // the SourceScramble extension: the offset is the position of the patched
 // instruction in the function of the signature, the patch's "verify" bytes
 // must be there. Of an Address, the value is its first "read" or "offset":
 // the position in the function of the signature that SourceMod reads a
-// pointer at or moves to; the later ones count from what was read. A
+// pointer at or moves to; the later ones count from what was read. A key
+// without a platform section holds one value for every platform, Windows
+// included: it is checked, but never written into the file. A
 // GamedataFile keeps where each value stands in its text, so that values
 // can be replaced in place without touching comments or layout.
 #pragma once
@@ -33,7 +36,7 @@ public:
 	using std::runtime_error::runtime_error;
 };
 
-enum class Section { Offsets, MemPatches, Addresses };
+enum class Section { Offsets, MemPatches, Addresses, Keys };
 
 const char *section_key(Section section);
 
@@ -45,6 +48,9 @@ struct AddressRead {
 
 // What only an "Offsets" entry has: nothing beyond the value.
 struct OffsetFields {};
+
+// What only a "Keys" entry has: nothing beyond the value.
+struct KeyFields {};
 
 // What only a "MemPatches" entry has.
 struct PatchFields {
@@ -68,16 +74,24 @@ struct AddressFields {
 struct OffsetEntry {
 	std::string game;     // "tf", "#default", ...
 	std::string name;     // the offset's, the patch's or the address's key
-	std::string platform; // "linux", "linux64", "windows", ...
-	std::string value;    // the value as written
-	std::variant<OffsetFields, PatchFields, AddressFields> fields;
+	// "linux", "linux64", "windows", ...; empty for a key without a platform
+	// section, which holds the value of every platform.
+	std::string platform;
+	std::string value; // the value as written
+	std::variant<OffsetFields, PatchFields, AddressFields, KeyFields> fields;
 
 	Section section() const {
 		if (std::holds_alternative<PatchFields>(fields)) {
 			return Section::MemPatches;
 		}
+		if (std::holds_alternative<KeyFields>(fields)) {
+			return Section::Keys;
+		}
 		return std::holds_alternative<AddressFields>(fields) ? Section::Addresses : Section::Offsets;
 	}
+
+	// A key without a platform section: its one value is every platform's.
+	bool is_for_every_platform() const { return platform.empty(); }
 };
 
 // A new value for an entry of a GamedataFile.
@@ -87,8 +101,9 @@ struct NewValue {
 };
 
 // The text of a gamedata file with its entries: every Offsets entry, every
-// MemPatches offset in a platform section and every Address whose first
-// "read" or "offset" stands in a platform section, in file order.
+// MemPatches offset in a platform section, every Address whose first
+// "read" or "offset" stands in a platform section and every key, in file
+// order.
 class GamedataFile {
 public:
 	// The text is read the way SourceMod's SMC parser reads it: a leading
@@ -104,7 +119,8 @@ public:
 	// The text with the values of the given entries, which must be entries
 	// of this file, replaced by the new values, each written the way its old
 	// value was (see format_like); comments and layout stay. Throws
-	// GamedataError for an entry of another file.
+	// GamedataError for an entry of another file and for a key of every
+	// platform, which a value computed for one platform must not replace.
 	std::string with_values(const std::vector<NewValue> &new_values) const;
 
 private:
@@ -125,7 +141,8 @@ private:
 // A gamedata file that contains only these values, headed by the comment
 // lines given (without "// "). An Address is written whole, with its
 // signature and all its reads, since SourceMod replaces an Address of an
-// override as a whole and drops one without a signature.
+// override as a whole and drops one without a signature. A key of every
+// platform is written without a platform section, as it stands in its file.
 std::string render_override(const std::vector<std::string> &header_lines, const std::vector<NewValue> &values);
 
 // The value in the form the old one had: "4Ah" (the case of the digits and
@@ -137,7 +154,8 @@ std::string format_like(const std::string &old_value, long value);
 
 // Parses a value of a gamedata file the way its reader does: SourceMod's
 // strtol with base 0 for Offsets and Addresses ("72", "0x48", "-0x48",
-// "010" is 8), SourceScramble's for MemPatches ("48h" and "0x48" hex,
+// "010" is 8), and likewise for Keys, which SourceMod hands to plugins as
+// text, SourceScramble's for MemPatches ("48h" and "0x48" hex,
 // anything else decimal, "010" is 10). Throws GamedataError when it is not a
 // whole number.
 long parse_offset_value(Section section, const std::string &text);

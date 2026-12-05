@@ -38,7 +38,8 @@ CheckResult result_with(const std::vector<Outcome::Status> &statuses, const std:
 	GamedataFile file = GamedataFile::parse(kGamedata);
 	std::vector<CheckedValue> checked;
 	for (std::size_t i = 0; i < file.entries().size(); ++i) {
-		checked.push_back(judge({&file.entries()[i], Platform::Linux, statuses[i], values[i], "why"}));
+		const OffsetEntry &entry = file.entries()[i];
+		checked.push_back(judge({&entry, *parse_platform(entry.platform), statuses[i], values[i], "why"}));
 	}
 	return CheckResult(std::move(file), std::move(orphans), std::move(checked));
 }
@@ -117,6 +118,18 @@ void a_failed_write_fails_the_written_values() {
 	CHECK_EQ(report.exit_code(), kExitFailed);
 }
 
+void a_key_of_every_platform_differs_but_is_never_written() {
+	GamedataFile file = GamedataFile::parse(R"("Games" { "tf" { "Keys" { "Info::m_flDamage" "48" } } })");
+	std::vector<CheckedValue> checked = {judge({&file.entries()[0], Platform::Linux, Status::Computed, 52, {}})};
+	const CheckResult result(std::move(file), {}, std::move(checked));
+	const Report report = make_report(result, "x.txt", true);
+	CHECK_EQ(format_line(report.lines[0]),
+	         std::string("differs  linux    tf       Keys/Info::m_flDamage: 48 -> 52 (a key of every platform, never "
+	                     "written)"));
+	CHECK(!report.text_to_write);
+	CHECK_EQ(report.exit_code(), kExitDiffers);
+}
+
 } // namespace
 
 int main() {
@@ -125,5 +138,6 @@ int main() {
 	RUN_TEST(exits_with_the_worst_status);
 	RUN_TEST(writes_the_changed_values);
 	RUN_TEST(a_failed_write_fails_the_written_values);
+	RUN_TEST(a_key_of_every_platform_differs_but_is_never_written);
 	return gdr_test::exit_code();
 }

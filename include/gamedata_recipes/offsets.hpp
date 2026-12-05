@@ -48,12 +48,15 @@ struct SelectedEntry {
 // The entries of the given platforms that have a recipe, in file order.
 // Entries without a recipe, of other platforms, of platforms their recipe
 // has no step for (a recipe with only a "linux" subtable) and of game
-// sections their recipe does not apply to are left out.
+// sections their recipe does not apply to are left out. A key of every
+// platform is selected once for each of the given platforms its recipe has
+// steps for, linux first.
 std::vector<SelectedEntry> select_entries(const std::vector<OffsetEntry> &entries, const std::vector<Recipe> &recipes,
                                           const std::set<Platform> &platforms);
 
 // Why the steps cannot compute the entry, whatever the binaries hold; none
-// when they can. The values of MemPatches and Addresses are positions in
+// when they can. Offsets and Keys take any recipe. The values of MemPatches
+// and Addresses are positions in
 // the function of their signature, so the signature must be an @symbol on
 // the entry's platform, and every step must read that function, in one
 // library, with value = "position" (a patch) or "position" or "operand" (an
