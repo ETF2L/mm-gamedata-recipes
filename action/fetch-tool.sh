@@ -46,6 +46,14 @@ fi
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "\"$repo\" is not a repository name"
 [[ "$ref" =~ ^[A-Za-z0-9_./-]+$ ]] || die "\"$ref\" is not a git ref"
 
+# The name as the workflow wrote it may differ in case from the repository's
+# (uses: etf2l/... for ETF2L/...), and the attestation's signer workflow is
+# compared case-sensitively.
+canonical_repo="$(gh api "repos/$repo" --jq .full_name)" || die "cannot look up the repository $repo"
+[[ "$canonical_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+	|| die "the repository $repo has no valid name: \"$canonical_repo\""
+repo="$canonical_repo"
+
 commit="$(gh api "repos/$repo/commits/$ref" --jq .sha)" || die "$repo has no tag or commit \"$ref\""
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "the commit of $ref in $repo is not a commit ID: \"$commit\""
 

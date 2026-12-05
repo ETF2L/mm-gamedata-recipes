@@ -161,6 +161,7 @@ These appear as errors in the job log.
 | `The action runs on x86_64 Linux runners only, not on <os> <arch>` | Use `runs-on: ubuntu-latest` or another x86_64 Linux runner |
 | `The runner lacks <tool>, which the action needs` | Install `gh`, `curl`, `unzip`, `tar` and `git` on the self-hosted runner |
 | `mode must be update or check, not "<mode>"` | Misspelled `mode` input |
+| `cannot look up the repository <repo>` | The action's repository could not be read through the GitHub API with `token`. Check that the token can read public repositories |
 | `no release tag vX.Y.Z of <repo> is at commit <sha> (<ref>): use the action at a release, @v1, @v1.2.3 or that release's commit` | The action is used at a branch or an unreleased commit. Use `@v1` |
 | `release <version> of <repo> has no gamedata-check-<X.Y.Z>-linux-x86_64.tar.gz` | The release is incomplete. Use another release |
 | `gamedata-check-<X.Y.Z>-linux-x86_64.tar.gz of release <version> has no valid build provenance ...` | The downloaded archive could not be verified. Do not work around this; report it |
