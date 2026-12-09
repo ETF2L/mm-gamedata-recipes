@@ -50,7 +50,8 @@ for bits in 32 64; do
 done
 
 expected="$(printf '%s\n' addons/gamedata_recipes/THIRD-PARTY-NOTICES.txt \
-	addons/gamedata_recipes/bin/gamedata_recipes_mm.x64.so addons/gamedata_recipes/bin/gamedata_recipes_mm_i486.so)"
+	addons/gamedata_recipes/bin/gamedata_recipes_mm.x64.so addons/gamedata_recipes/bin/gamedata_recipes_mm_i486.so \
+	addons/metamod/gamedata_recipes.vdf)"
 installed="$(cd "$staging" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
 [[ "$installed" == "$expected" ]] || die "the plugin installs other files than expected:"$'\n'"$installed"
 [[ -s "$staging/addons/gamedata_recipes/THIRD-PARTY-NOTICES.txt" ]] || die "THIRD-PARTY-NOTICES.txt is empty"

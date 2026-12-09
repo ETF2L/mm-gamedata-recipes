@@ -34,11 +34,12 @@ set_target_properties(gamedata_recipes_mm PROPERTIES PREFIX "" SUFFIX "${GDR_PLU
 # The files to install below tf/ of a game server, in the component "plugin"
 # (the fetched dependencies install their own files without one):
 #   cmake --install <build> --component plugin --strip --prefix <dir>
-# The notices are those of the third-party code built into the plugin. The
-# plugin's permissions are given, so that they do not depend on the
+# The notices are those of the third-party code built into the plugin; the .vdf
+# makes Metamod:Source load it. The plugin's permissions are given, so that they do not depend on the
 # distribution's CMAKE_INSTALL_SO_NO_EXE.
 install(TARGETS gamedata_recipes_mm
 	LIBRARY DESTINATION addons/gamedata_recipes/bin COMPONENT plugin
 	PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 install(FILES "${PROJECT_BINARY_DIR}/THIRD-PARTY-NOTICES.txt"
 	DESTINATION addons/gamedata_recipes COMPONENT plugin)
+install(FILES gamedata_recipes.vdf DESTINATION addons/metamod COMPONENT plugin)

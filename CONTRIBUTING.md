@@ -114,6 +114,7 @@ cmake --install build-64 --component plugin --strip --prefix dist
 dist/addons/gamedata_recipes/THIRD-PARTY-NOTICES.txt
 dist/addons/gamedata_recipes/bin/gamedata_recipes_mm_i486.so
 dist/addons/gamedata_recipes/bin/gamedata_recipes_mm.x64.so
+dist/addons/metamod/gamedata_recipes.vdf
 ```
 
 Use `--component plugin`: without it, the fetched dependencies install their own headers and libraries as well.

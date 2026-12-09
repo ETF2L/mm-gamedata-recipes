@@ -1,0 +1,5 @@
+"Metamod Plugin"
+{
+	"alias"	"gamedata_recipes"
+	"file"	"addons/gamedata_recipes/bin/gamedata_recipes_mm"
+}
