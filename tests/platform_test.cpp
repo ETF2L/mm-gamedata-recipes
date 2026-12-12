@@ -15,7 +15,12 @@ void platform_keys_parse_back() {
 		CHECK(parse_platform(platform_key(platform)) == platform);
 	}
 	CHECK_EQ(std::string(platform_key(Platform::Linux64)), std::string("linux64"));
-	CHECK(!parse_platform("windows"));
+	CHECK(parse_platform("windows") == Platform::Windows);
+	CHECK(parse_platform("windows64") == Platform::Windows64);
+	CHECK(!parse_platform("mac"));
+	CHECK(is_windows(Platform::Windows64) && !is_windows(Platform::Linux64));
+	CHECK(linux_partner(Platform::Windows) == Platform::Linux);
+	CHECK(linux_partner(Platform::Windows64) == Platform::Linux64);
 }
 
 void library_keys_parse_back() {

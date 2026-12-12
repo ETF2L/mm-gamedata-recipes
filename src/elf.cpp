@@ -151,7 +151,8 @@ private:
 			if (program.p_filesz > program.p_memsz) {
 				throw ElfError("loaded segment " + std::to_string(i) + " has more file contents than memory");
 			}
-			image_.segments_.push_back({program.p_vaddr, program.p_offset, program.p_filesz});
+			image_.segments_.push_back({program.p_vaddr, program.p_offset, program.p_filesz,
+			                            (program.p_flags & PF_X) != 0, (program.p_flags & PF_W) != 0});
 		}
 	}
 
@@ -300,13 +301,26 @@ private:
 			return;
 		}
 		if (type == Traits::got_relocation && symbols != nullptr) {
-			got_slot_names_[rel.r_offset] = name_of(*symbols, symbol_at(*symbols, Traits::symbol_of(rel.r_info)));
+			const Sym raw = symbol_at(*symbols, Traits::symbol_of(rel.r_info));
+			got_slot_names_[rel.r_offset] = name_of(*symbols, raw);
+			// The slot holds the address of the symbol once loaded.
+			image_.relocations_[rel.r_offset] = raw.st_shndx == SHN_UNDEF
+			                                        ? RelocationTarget{std::nullopt, name_of(*symbols, raw)}
+			                                        : RelocationTarget{raw.st_value, {}};
 			return;
 		}
 		if ((type == Traits::pc_relocation || type == Traits::plt_relocation) && symbols != nullptr) {
-			// Code built without -fPIC: the loader fills a call's displacement.
+			// Code built without -fPIC: the loader fills a call's distance
+			// with S + A - P, where P is the distance's place. The branch
+			// counts from the end of the distance, P + 4, so it reaches S + A + 4.
 			const Sym raw = symbol_at(*symbols, Traits::symbol_of(rel.r_info));
-			image_.branch_targets_[rel.r_offset] = name_of(*symbols, raw);
+			std::optional<std::uint64_t> address;
+			if (raw.st_shndx != SHN_UNDEF) {
+				const std::int64_t stored_addend =
+				    has_addend ? static_cast<std::int64_t>(addend) : read_int32(rel.r_offset);
+				address = raw.st_value + static_cast<std::uint64_t>(stored_addend + 4);
+			}
+			image_.branch_targets_[rel.r_offset] = {name_of(*symbols, raw), address};
 			return;
 		}
 		if (type != Traits::pointer_relocation && type != Traits::relative_relocation) {
@@ -326,6 +340,15 @@ private:
 			return;
 		}
 		image_.relocations_[rel.r_offset] = {raw.st_value + stored_addend, {}};
+	}
+
+	// The signed four bytes at an address, where REL keeps the addend of a
+	// pc-relative relocation.
+	std::int32_t read_int32(std::uint64_t address) const {
+		const std::vector<std::uint8_t> bytes = image_.bytes_at(address, 4);
+		std::int32_t value = 0;
+		std::memcpy(&value, bytes.data(), sizeof(value));
+		return value;
 	}
 
 	// Before lazy binding, a function's .got.plt slot points just past the
@@ -481,7 +504,7 @@ std::vector<std::string> ElfImage::names_at(std::uint64_t address) const {
 	return names;
 }
 
-std::vector<std::uint8_t> ElfImage::bytes_at(std::uint64_t address, std::uint64_t size) const {
+const std::uint8_t *ElfImage::data_at(std::uint64_t address, std::uint64_t size) const {
 	for (const auto &segment : segments_) {
 		if (address < segment.address) {
 			continue;
@@ -491,13 +514,28 @@ std::vector<std::uint8_t> ElfImage::bytes_at(std::uint64_t address, std::uint64_
 			continue;
 		}
 		// load() made sure the segment's file contents lie within the file.
-		const auto start = bytes_.begin() + static_cast<std::ptrdiff_t>(segment.file_offset + offset_in_segment);
-		return std::vector<std::uint8_t>(start, start + static_cast<std::ptrdiff_t>(size));
+		return bytes_.data() + segment.file_offset + offset_in_segment;
 	}
-	throw ElfError("no file contents at address " + std::to_string(address));
+	return nullptr;
 }
 
-const std::string *ElfImage::branch_target_at(std::uint64_t address) const {
+std::vector<ElfImage::LoadedRange> ElfImage::loaded_ranges() const {
+	std::vector<LoadedRange> ranges;
+	for (const auto &segment : segments_) {
+		ranges.push_back({segment.address, segment.file_size, segment.executable, segment.writable});
+	}
+	return ranges;
+}
+
+std::vector<std::uint8_t> ElfImage::bytes_at(std::uint64_t address, std::uint64_t size) const {
+	const std::uint8_t *data = data_at(address, size);
+	if (data == nullptr) {
+		throw ElfError("no file contents at address " + std::to_string(address));
+	}
+	return std::vector<std::uint8_t>(data, data + size);
+}
+
+const BranchRelocation *ElfImage::branch_target_at(std::uint64_t address) const {
 	const auto found = branch_targets_.find(address);
 	return found == branch_targets_.end() ? nullptr : &found->second;
 }

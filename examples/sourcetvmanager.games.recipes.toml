@@ -21,6 +21,8 @@ games = ["tf"]
 library = "engine"
 vtable = "CHLTVClient"
 method = "_ZN11CBaseClient13FireGameEventEP10IGameEvent"
+windows = {}
+windows64 = {}
 
 ["CBaseClient::Disconnect"]
 library = "engine"
@@ -43,11 +45,15 @@ method = "_ZN11CBaseClient12ClientPrintfEPKcz"
 library = "engine"
 vtable = "CHLTVClient"
 method = "_ZN11CBaseClient14ActivatePlayerEv"
+windows = {}
+windows64 = {}
 
 ["CNetChan::SendNetMsg"]
 library = "engine"
 vtable = "CNetChan"
 method = "_ZN8CNetChan10SendNetMsgER11INetMessagebb"
+windows = {}
+windows64 = {}
 
 # The CHLTVServer indices are those of its IServer part, a secondary vtable
 # laid out like CBaseServer's primary one, which has the same slots.
@@ -56,26 +62,42 @@ method = "_ZN8CNetChan10SendNetMsgER11INetMessagebb"
 library = "engine"
 vtable = "CBaseServer"
 method = "_ZN11CBaseServer15BroadcastPrintfEPKcz"
+windows = {}
+windows64 = {}
 
 ["CHLTVServer::ConnectClient"]
 library = "engine"
 vtable = "CBaseServer"
 method = "_ZN11CBaseServer13ConnectClientER8netadr_siiiiPKcS3_S3_i"
+windows = {}
+windows64 = {}
 
 ["CHLTVServer::RejectConnection"]
 library = "engine"
 vtable = "CBaseServer"
 method = "_ZN11CBaseServer16RejectConnectionERK8netadr_siPKc"
+windows = {}
+windows64 = {}
 
 ["CHLTVServer::GetChallengeType"]
 library = "engine"
 vtable = "CBaseServer"
 method = "_ZN11CBaseServer16GetChallengeTypeER8netadr_s"
+windows = {}
+windows64 = {}
 
-["CHLTVServer::Shutdown"]
+# "CHLTVServer::Shutdown" names an offset and a signature: a table each.
+[["CHLTVServer::Shutdown"]]
 library = "engine"
 vtable = "CBaseServer"
 method = "_ZN11CBaseServer8ShutdownEv"
+windows = {}
+windows64 = {}
+
+[["CHLTVServer::Shutdown"]]
+library = "engine"
+windows = {}
+windows64 = {}
 
 # Member offsets.
 
@@ -84,6 +106,8 @@ method = "_ZN11CBaseServer8ShutdownEv"
 library = "engine"
 function = "_ZN11CBaseClient13GetNetChannelEv"
 pattern = '^mov [er]ax, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
+windows = { pattern = '^mov eax, \[ecx\+(0x[0-9a-f]+)\]\nret$' }
+windows64 = { pattern = '^mov rax, \[rcx\+(0x[0-9a-f]+)\]\nret$' }
 
 ["IServer_from_CHLTVServer"]
 # GetBaseServer returns the CBaseServer (IServer) part of the CHLTVServer.
@@ -113,6 +137,10 @@ function = "_ZN13CHLTVDirector12GetPVSEntityEv"
 pattern = '^mov eax, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
 linux = { add = -12 }
 linux64 = { add = -24 }
+# On Windows the function is entered with the IHLTVDirector pointer: nothing
+# to take off.
+windows = { pattern = '^mov eax, \[ecx\+(0x[0-9a-f]+)\]\nret$' }
+windows64 = { pattern = '^mov eax, \[rcx\+(0x[0-9a-f]+)\]\nret$' }
 
 ["CHLTVDirector::m_vPVSOrigin"]
 # GetPVSOrigin returns the Vector: through the hidden pointer in eax on
@@ -121,6 +149,11 @@ library = "server"
 function = "_ZN13CHLTVDirector12GetPVSOriginEv"
 linux = { pattern = '^mov \w+, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nmov \[eax\], ', add = -12 }
 linux64 = { pattern = '^movq xmm0, qword ptr \[rdi\+(0x[0-9a-f]+)\]$', add = -24 }
+# On Windows the function is entered with the IHLTVDirector pointer, and the
+# Vector is returned through the pointer argument: x is copied first on
+# 32-bit, x and y together on 64-bit.
+windows = { pattern = '^mov \w+, \[ecx\+(0x[0-9a-f]+)\]\nmov \[eax\], ' }
+windows64 = { pattern = '^movsd xmm0, qword ptr \[rcx\+(0x[0-9a-f]+)\]\nmovsd \[rdx\], xmm0$' }
 
 ["CHLTVDirector::m_nNextShotTick"]
 # StartDelayMessage returns while m_nNextShotTick > gpGlobals->tickcount
@@ -130,6 +163,10 @@ function = "_ZN13CHLTVDirector17StartDelayMessageEv"
 pattern = 'mov \w+, \[\w+\+0x18\]\ncmp \[\w+\+(0x[0-9a-f]+)\], \w+$'
 linux = { add = -12 }
 linux64 = { add = -24 }
+# On Windows StartDelayMessage is in the first vtable and counts from the
+# CHLTVDirector as well; its IHLTVDirector part is at +12 (+24 on 64-bit).
+windows = { add = -12 }
+windows64 = { add = -24 }
 
 # Address reads.
 
@@ -141,3 +178,60 @@ library = "engine"
 function = "_ZN11CHLTVServer8ShutdownEv"
 value = "operand"
 pattern = '^(?:lea \w+, \[\w+\+|add rdi, )(0x[0-9a-f]+)\]?\n(?:.*\n){0,2}?call _ZN17CHLTVDemoRecorder13StopRecordingEv$'
+
+["CHLTVServer::m_DemoRecorder".windows]
+# The Windows Shutdown calls StopRecording through the recorder's vtable: it
+# loads the vtable from the recorder, makes the this pointer with a lea of
+# the same offset and calls. The read is that of the first of the two.
+pattern = '^mov \w+, \[\w+\+(0x[0-9a-f]+)\]\nlea ecx, \[\w+\+\1\]\ncall \[\w+\+0x[0-9a-f]+\]$'
+
+["CHLTVServer::m_DemoRecorder".windows64]
+pattern = '^add rcx, (0x[0-9a-f]+)\nmov rax, \[rcx\]\ncall \[rax\+0x[0-9a-f]+\]$'
+
+["host_client"]
+# host_client is a variable, which Windows binaries do not name. The file
+# reads its address in the "ping" command, the only function with the text
+# "Client ping times:\n": it prints that text to host_client, which it loads
+# right before.
+library = "engine"
+
+["host_client".windows]
+text = "Client ping times:\n"
+value = "operand"
+pattern = '^mov eax, \[(0x[0-9a-f]+)\]\nadd eax, 0x[0-9a-f]+\n(?:.*\n){0,3}?push "Client ping times:\\n"$'
+
+["host_client".windows64]
+# On 64-bit the instruction holds the distance to host_client, not its
+# address. The file gives the "offset" of that distance, which the extension
+# resolves itself: 3 bytes into the "mov rcx, [host_client]" (48 8B 0D).
+text = "Client ping times:\n"
+value = "position"
+add = 3
+pattern = 'lea rdx, \["Client ping times:\\n"\]\n(?:.*\n){0,3}?(mov) rcx, \[0x[0-9a-f]+\]\nadd rcx, 0x[0-9a-f]+$'
+
+# Values the tool proves by itself: signatures of the functions the entries'
+# Linux symbols name, and indices of virtual functions.
+
+# The signature of the entry's Linux symbol's counterpart.
+["CHLTVServer::BroadcastEventLocal"]
+library   = "engine"
+windows   = {}
+windows64 = {}
+
+# The signature of the entry's Linux symbol's counterpart.
+["CHLTVServer::BroadcastLocalChat"]
+library   = "engine"
+windows   = {}
+windows64 = {}
+
+# The signature of the entry's Linux symbol's counterpart.
+["CHLTVDemoRecorder::StartRecording"]
+library   = "engine"
+windows   = {}
+windows64 = {}
+
+# The signature of the entry's Linux symbol's counterpart.
+["CHLTVDemoRecorder::StopRecording"]
+library   = "engine"
+windows   = {}
+windows64 = {}

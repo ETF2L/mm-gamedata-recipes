@@ -1,7 +1,8 @@
 # Recipe files
 
 A recipe describes how to find one number of a gamedata file in the Linux server binaries. This page is the reference
-for the recipe file format. For a guided introduction, see [Getting started](getting-started.md).
+for the recipe file format. Recipes compute Windows values too, with `windows` and `windows64` tables: see
+[Windows recipes](windows-recipes.md). For a guided introduction, see [Getting started](getting-started.md).
 
 **On this page**
 
@@ -325,7 +326,8 @@ function = "_ZN21CFrameSnapshotManager15GetPackedEntityEP14CFrameSnapshoti"
 pattern  = '^mov \w+, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
 ```
 
-All recipes must succeed and give the same value. If one fails or they disagree, the value fails. If none fails but
+All recipes must succeed and give the same value. If one fails or they disagree, the value fails. The recipes of a
+memory patch or an address must also find their place in the same function. If none fails but
 one lacks its binary, the value is `skipped`. When the value fails, the report lists
 every reading, for example:
 
@@ -350,9 +352,11 @@ Each table of the array is a complete recipe with its own keys and its own platf
   ```
 
 - The word "offset" in that message stands for any value, including memory patches and addresses.
-- Only `linux` and `linux64` values are computed. A recipe for a value that has only a `windows` entry produces no
-  output at all. The same goes for a recipe whose platform tables name only platforms the value does not have, such as
-  a recipe with only `linux64 = { ... }` for a value with only a `linux` entry.
+- A Linux value is computed only where the file has it. A recipe without Windows tables for a value that has only
+  a `windows` entry produces no output at all. The same goes for a recipe whose platform tables name only platforms
+  the value does not have, such as a recipe with only `linux64 = { ... }` for a value with only a `linux` entry. A
+  Windows table is different: it reports a value the file lacks as `missing`, and `--write` adds it, see
+  [Windows recipes](windows-recipes.md).
 
 ## Complete example
 

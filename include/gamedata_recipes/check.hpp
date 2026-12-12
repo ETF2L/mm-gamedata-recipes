@@ -22,6 +22,7 @@
 #include "gamedata_recipes/gamedata.hpp"
 #include "gamedata_recipes/offsets.hpp"
 #include "gamedata_recipes/platform.hpp"
+#include "gamedata_recipes/recipes.hpp"
 
 namespace gamedata_recipes {
 
@@ -34,9 +35,19 @@ inline constexpr std::string_view kRecipesSuffix = ".recipes.toml";
 // in ".txt" after a name.
 std::optional<std::filesystem::path> recipes_path_for(const std::filesystem::path &gamedata_path);
 
+// The recipe file of a gamedata file; throws std::invalid_argument when the
+// file name does not end in ".txt" after a name.
+std::filesystem::path required_recipes_path(const std::filesystem::path &gamedata_path);
+
 // The gamedata file of a recipe file, none when the file name does not end
 // in ".recipes.toml" after a name.
 std::optional<std::filesystem::path> gamedata_path_for(const std::filesystem::path &recipes_path);
+
+// Where a dedicated server keeps the binary of a library, under its folder:
+// bin/engine_srv.so and tf/bin/server_srv.so (in linux64/ for 64-bit) on
+// Linux, bin/engine.dll and tf/bin/server.dll (in x64/) on Windows.
+std::filesystem::path server_binary_path(const std::filesystem::path &server_dir, Library library,
+                                         Platform platform);
 
 // Where the binary of a library on a platform is, none when there is none.
 using BinaryResolver = std::function<std::optional<std::filesystem::path>(Library library, Platform platform)>;
@@ -71,6 +82,17 @@ private:
 	std::map<std::pair<Library, Platform>, Loaded> loaded_;
 };
 
+// The gamedata file at that path, parsed. Throws FileError when it cannot
+// be read, GamedataError with the path in the message when it has an
+// error.
+GamedataFile read_gamedata_file(const std::filesystem::path &gamedata_path);
+
+// The recipes of the gamedata file at that path (see recipes_path_for).
+// Throws std::invalid_argument when the path does not end in ".txt",
+// FileError when the recipe file cannot be read, RecipeError with its path
+// in the message when it has an error.
+std::vector<Recipe> read_recipe_file(const std::filesystem::path &gamedata_path);
+
 // What a value of the gamedata file is, next to what its recipes computed.
 struct CheckedValue {
 	enum class Verdict { Ok, Differs, Failed, Skipped };
@@ -90,11 +112,17 @@ struct CheckedValue {
 // no number, Skipped when a binary is missing.
 CheckedValue judge(const Outcome &outcome);
 
+// The verdicts on the values of the given platforms that the recipes
+// compute, in file order, in the game sections a TF2 server reads. They
+// point into gamedata.
+std::vector<CheckedValue> check_values(const GamedataFile &gamedata, const std::vector<Recipe> &recipes,
+                                       const std::set<Platform> &platforms, const BinaryLookup &find_binary);
+
 // A gamedata file checked against its recipes. Its values point into
 // gamedata, so it can be moved but not copied.
 struct CheckResult {
 	GamedataFile gamedata;
-	std::vector<std::string> orphan_recipes; // recipes without an entry, see recipes_without_offset
+	std::vector<std::string> orphan_recipes; // recipes without an entry, see recipes_without_entry
 	std::vector<CheckedValue> values;        // in file order
 
 	CheckResult(GamedataFile gamedata, std::vector<std::string> orphan_recipes, std::vector<CheckedValue> values)

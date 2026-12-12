@@ -90,22 +90,44 @@ gdr_append_notice(notices "PCRE2 ${GDR_PCRE2_VERSION} (https://github.com/PCRE2P
 file(WRITE "${PROJECT_BINARY_DIR}/THIRD-PARTY-NOTICES.txt" "${notices}")
 
 add_library(gamedata_recipes STATIC
+	src/binary.cpp
 	src/check.cpp
+	src/check_file.cpp
+	src/classes.cpp
+	src/counterparts.cpp
 	src/disassembly.cpp
 	src/elf.cpp
 	src/files.cpp
+	src/formatter.cpp
 	src/gamedata.cpp
+	src/instruction.cpp
+	src/listing.cpp
 	src/offsets.cpp
 	src/overrides.cpp
+	src/pairing.cpp
 	src/pattern.cpp
+	src/pe.cpp
 	src/platform.cpp
-	src/recipes.cpp)
+	src/program.cpp
+	src/recipes.cpp
+	src/server_binaries.cpp
+	src/signature.cpp
+	src/tf2_gamedata.cpp
+	src/windows_check.cpp
+	src/windows_proposals.cpp
+	src/windows_recipes.cpp)
 target_include_directories(gamedata_recipes PUBLIC include)
 target_link_libraries(gamedata_recipes PRIVATE Zydis tomlplusplus::tomlplusplus pcre2-8-static)
 target_compile_options(gamedata_recipes PRIVATE -Wall -Wextra)
 
-# The report of gamedata-check, apart from its main, for the tests.
+# What the command line tools share and the report of gamedata-check, apart
+# from their mains, for the tests.
 if(GDR_BUILD_CLI OR GDR_BUILD_TESTS)
+	add_library(gamedata_cli_arguments STATIC cli/arguments.cpp)
+	target_include_directories(gamedata_cli_arguments PUBLIC cli)
+	target_link_libraries(gamedata_cli_arguments PUBLIC gamedata_recipes)
+	target_compile_options(gamedata_cli_arguments PRIVATE -Wall -Wextra)
+
 	add_library(gamedata_check_report STATIC cli/report.cpp)
 	target_include_directories(gamedata_check_report PUBLIC cli)
 	target_link_libraries(gamedata_check_report PUBLIC gamedata_recipes)
@@ -114,8 +136,12 @@ endif()
 
 if(GDR_BUILD_CLI)
 	add_executable(gamedata-check cli/main.cpp)
-	target_link_libraries(gamedata-check PRIVATE gamedata_check_report)
+	target_link_libraries(gamedata-check PRIVATE gamedata_check_report gamedata_cli_arguments)
 	target_compile_options(gamedata-check PRIVATE -Wall -Wextra)
+
+	add_executable(gamedata-windows cli/windows_main.cpp cli/windows_gamedata.cpp)
+	target_link_libraries(gamedata-windows PRIVATE gamedata_cli_arguments)
+	target_compile_options(gamedata-windows PRIVATE -Wall -Wextra)
 endif()
 
 if(GDR_BUILD_PLUGIN)

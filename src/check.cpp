@@ -7,6 +7,7 @@
 
 #include "gamedata_recipes/files.hpp"
 #include "gamedata_recipes/recipes.hpp"
+#include "gamedata_recipes/tf2_gamedata.hpp"
 
 namespace gamedata_recipes {
 
@@ -27,8 +28,32 @@ std::optional<fs::path> with_suffix_replaced(const fs::path &path, std::string_v
 
 } // namespace
 
+fs::path server_binary_path(const fs::path &server_dir, Library library, Platform platform) {
+	const bool is_engine = library == Library::Engine;
+	const fs::path folder = is_engine ? server_dir / "bin" : server_dir / "tf" / "bin";
+	switch (platform) {
+	case Platform::Linux:
+		return folder / (is_engine ? "engine_srv.so" : "server_srv.so");
+	case Platform::Linux64:
+		return folder / "linux64" / (is_engine ? "engine_srv.so" : "server_srv.so");
+	case Platform::Windows:
+		return folder / (is_engine ? "engine.dll" : "server.dll");
+	case Platform::Windows64:
+		return folder / "x64" / (is_engine ? "engine.dll" : "server.dll");
+	}
+	return {};
+}
+
 std::optional<fs::path> recipes_path_for(const fs::path &gamedata_path) {
 	return with_suffix_replaced(gamedata_path, kGamedataSuffix, kRecipesSuffix);
+}
+
+fs::path required_recipes_path(const fs::path &gamedata_path) {
+	const auto recipes_path = recipes_path_for(gamedata_path);
+	if (!recipes_path) {
+		throw std::invalid_argument(gamedata_path.string() + " does not end in " + std::string(kGamedataSuffix));
+	}
+	return *recipes_path;
 }
 
 std::optional<fs::path> gamedata_path_for(const fs::path &recipes_path) {
@@ -99,34 +124,48 @@ std::vector<NewValue> CheckResult::computed_values() const {
 	return computed;
 }
 
-CheckResult check_gamedata(const fs::path &gamedata_path, const std::set<Platform> &platforms, Binaries &binaries) {
-	const auto recipes_path = recipes_path_for(gamedata_path);
-	if (!recipes_path) {
-		throw std::invalid_argument(gamedata_path.string() + " does not end in " + std::string(kGamedataSuffix));
+GamedataFile read_gamedata_file(const fs::path &gamedata_path) {
+	// The parser's errors name the line; the file is added here.
+	std::string text = read_text_file(gamedata_path);
+	try {
+		return GamedataFile::parse(std::move(text));
+	} catch (const GamedataError &error) {
+		throw GamedataError(gamedata_path.string() + ": " + error.what());
 	}
-	// The parsers' errors name the line; the file is added here.
-	auto gamedata = [&] {
-		std::string text = read_text_file(gamedata_path);
-		try {
-			return GamedataFile::parse(std::move(text));
-		} catch (const GamedataError &error) {
-			throw GamedataError(gamedata_path.string() + ": " + error.what());
-		}
-	}();
-	const auto recipes = [&] {
-		const std::string text = read_text_file(*recipes_path);
-		try {
-			return parse_recipes(text);
-		} catch (const RecipeError &error) {
-			throw RecipeError(recipes_path->string() + ": " + error.what());
-		}
-	}();
+}
 
-	std::vector<CheckedValue> values;
-	for (const auto &outcome : evaluate_offsets(gamedata.entries(), recipes, platforms, binaries.lookup())) {
-		values.push_back(judge(outcome));
+std::vector<Recipe> read_recipe_file(const fs::path &gamedata_path) {
+	const fs::path recipes_path = required_recipes_path(gamedata_path);
+	const std::string text = read_text_file(recipes_path);
+	try {
+		return parse_recipes(text);
+	} catch (const RecipeError &error) {
+		throw RecipeError(recipes_path.string() + ": " + error.what());
 	}
-	auto orphans = recipes_without_offset(gamedata.entries(), recipes);
+}
+
+std::vector<CheckedValue> check_values(const GamedataFile &gamedata, const std::vector<Recipe> &recipes,
+                                       const std::set<Platform> &platforms, const BinaryLookup &find_binary) {
+	// A "#default" section that is for other engines and games holds their
+	// values: what the TF2 binaries give says nothing about them.
+	std::vector<CheckedValue> values;
+	for (const auto &outcome : evaluate_offsets(gamedata, recipes, platforms, find_binary)) {
+		if (tf2_reads(gamedata.game_sections()[outcome.entry->game_section], outcome.entry->at)) {
+			values.push_back(judge(outcome));
+		}
+	}
+	return values;
+}
+
+CheckResult check_gamedata(const fs::path &gamedata_path, const std::set<Platform> &platforms, Binaries &binaries) {
+	required_recipes_path(gamedata_path);
+	GamedataFile gamedata = read_gamedata_file(gamedata_path);
+	const std::vector<Recipe> recipes = read_recipe_file(gamedata_path);
+	std::vector<CheckedValue> values = check_values(gamedata, recipes, platforms, binaries.lookup());
+	std::vector<std::string> orphans;
+	for (const RecipeWithoutEntry &orphan : recipes_without_entry(gamedata, recipes, platforms)) {
+		orphans.push_back(orphan.name);
+	}
 	return CheckResult(std::move(gamedata), std::move(orphans), std::move(values));
 }
 

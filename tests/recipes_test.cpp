@@ -18,6 +18,10 @@ const MemberStep &member_of(const Step &step) {
 	return std::get<MemberStep>(step.how);
 }
 
+const std::string &symbol_of(const FunctionRef &function) {
+	return std::get<std::string>(function.by);
+}
+
 void parses_a_vtable_recipe() {
 	const auto recipes = parse_recipes("[\"CNetChan::SendNetMsg\"]\n"
 	                                   "library = \"engine\"\n"
@@ -29,12 +33,12 @@ void parses_a_vtable_recipe() {
 	                                   "method = \"m\"\n");
 	CHECK_EQ(recipes.size(), 2u);
 	CHECK_EQ(recipes[0].name, std::string("CNetChan::SendNetMsg"));
-	CHECK_EQ(recipes[0].steps.size(), 2u);
-	const Step &step = recipes[0].steps.at(Platform::Linux).front();
+	CHECK_EQ(recipes[0].platforms.size(), 2u);
+	const Step &step = recipes[0].platforms.at(Platform::Linux).readings.front();
 	CHECK(step.library == Library::Engine);
-	CHECK(recipes[1].steps.at(Platform::Linux).front().library == Library::Server);
+	CHECK(recipes[1].platforms.at(Platform::Linux).readings.front().library == Library::Server);
 	CHECK_EQ(std::get<VtableStep>(step.how).vtable_symbol, std::string("_ZTV8CNetChan"));
-	CHECK_EQ(std::get<VtableStep>(recipes[1].steps.at(Platform::Linux64).front().how).vtable_symbol,
+	CHECK_EQ(std::get<VtableStep>(recipes[1].platforms.at(Platform::Linux64).readings.front().how).vtable_symbol,
 	         std::string("_ZTV5Other"));
 	CHECK(!recipes[0].games);
 }
@@ -44,8 +48,8 @@ void parses_a_member_recipe_with_its_defaults() {
 	                                   "library = \"engine\"\n"
 	                                   "function = \"f\"\n"
 	                                   "pattern = '^add \\w+, (0x[0-9a-f]+)$'\n");
-	const MemberStep &member = member_of(recipes.front().steps.at(Platform::Linux).front());
-	CHECK_EQ(member.function, std::string("f"));
+	const MemberStep &member = member_of(recipes.front().platforms.at(Platform::Linux).readings.front());
+	CHECK_EQ(symbol_of(member.function), std::string("f"));
 	CHECK_EQ(member.pattern.source(), std::string("^add \\w+, (0x[0-9a-f]+)$"));
 	CHECK(!member.nth);
 	CHECK_EQ(member.add, 0L);
@@ -69,13 +73,13 @@ void platform_subtables_override_and_limit_the_platforms() {
 	const Recipe &both = recipes[0];
 	const Recipe &only64 = recipes[1];
 	CHECK_EQ(only64.name, std::string("only64"));
-	CHECK_EQ(only64.steps.count(Platform::Linux), 0u);
-	const MemberStep &only64_step = member_of(only64.steps.at(Platform::Linux64).front());
+	CHECK_EQ(only64.platforms.count(Platform::Linux), 0u);
+	const MemberStep &only64_step = member_of(only64.platforms.at(Platform::Linux64).readings.front());
 	CHECK_EQ(only64_step.add, 16L);
 	CHECK(only64_step.nth == 2u);
-	CHECK_EQ(member_of(both.steps.at(Platform::Linux).front()).function, std::string("g"));
-	const MemberStep &both64 = member_of(both.steps.at(Platform::Linux64).front());
-	CHECK_EQ(both64.function, std::string("f"));
+	CHECK_EQ(symbol_of(member_of(both.platforms.at(Platform::Linux).readings.front()).function), std::string("g"));
+	const MemberStep &both64 = member_of(both.platforms.at(Platform::Linux64).readings.front());
+	CHECK_EQ(symbol_of(both64.function), std::string("f"));
 	CHECK(both64.value == MemberStep::Value::Position);
 }
 
@@ -90,8 +94,8 @@ void an_array_of_tables_gives_several_readings() {
 	                                   "pattern = '(2)'\n"
 	                                   "linux = {}\n");
 	CHECK_EQ(recipes.size(), 1u);
-	CHECK_EQ(recipes[0].steps.at(Platform::Linux).size(), 2u);
-	CHECK_EQ(recipes[0].steps.at(Platform::Linux64).size(), 1u);
+	CHECK_EQ(recipes[0].platforms.at(Platform::Linux).readings.size(), 2u);
+	CHECK_EQ(recipes[0].platforms.at(Platform::Linux64).readings.size(), 1u);
 }
 
 void games_of_the_file_apply_unless_a_recipe_has_its_own() {
@@ -158,7 +162,7 @@ void names_the_recipe_and_key_of_an_error() {
 MemberStep member_step(const std::string &value, const std::string &pattern) {
 	const auto recipes = parse_recipes("[\"m\"]\nlibrary = \"engine\"\nfunction = \"f\"\nvalue = \"" + value +
 	                                   "\"\npattern = '" + pattern + "'\n");
-	return member_of(recipes.front().steps.at(Platform::Linux).front());
+	return member_of(recipes.front().platforms.at(Platform::Linux).readings.front());
 }
 
 const FunctionListing kListing("f", 0x1000,
@@ -167,6 +171,84 @@ const FunctionListing kListing("f", 0x1000,
                                 {7, 6, "cmp dword ptr [ecx+0x8], 0x8", {{2, 0x8}, {3, 0x8}}},
                                 {13, 3, "mov edx, [ecx]", {}},
                                 {16, 1, "ret", {}}});
+
+void windows_tables_add_platforms_without_limiting_linux() {
+	const auto recipes = parse_recipes("[\"m\"]\n"
+	                                   "library = \"engine\"\n"
+	                                   "function = \"_ZN1C1fEv\"\n"
+	                                   "pattern = '(a)'\n"
+	                                   "windows = { pattern = '(b)' }\n"
+	                                   "windows64 = { text = \"only here\", pattern = '(c)', nth = 2 }\n");
+	const auto &platforms = recipes[0].platforms;
+	CHECK_EQ(platforms.size(), 4u);
+	CHECK_EQ(member_of(platforms.at(Platform::Linux64).readings.front()).pattern.source(), std::string("(a)"));
+	const MemberStep &windows = member_of(platforms.at(Platform::Windows).readings.front());
+	CHECK_EQ(symbol_of(windows.function), std::string("_ZN1C1fEv"));
+	CHECK_EQ(windows.pattern.source(), std::string("(b)"));
+	// A text names the function in place of the inherited symbol.
+	const MemberStep &windows64 = member_of(platforms.at(Platform::Windows64).readings.front());
+	CHECK_EQ(std::get<FunctionRef::Text>(windows64.function.by).text, std::string("only here"));
+	CHECK(windows64.nth == 2u);
+}
+
+void a_windows_table_without_a_pattern_is_a_signature() {
+	const auto recipes = parse_recipes("[\"CTFPlayer::Regenerate\"]\n"
+	                                   "library = \"server\"\n"
+	                                   "windows = {}\n"
+	                                   "[\"Named\"]\n"
+	                                   "library = \"server\"\n"
+	                                   "windows = { function = \"_ZN1C1fEv\" }\n"
+	                                   "windows64 = { via = \"_ZN1C1gEv\", via_pattern = '(call) ', via_nth = 3 }\n");
+	// Its own keys form no Linux recipe: it applies to Windows alone.
+	CHECK_EQ(recipes[0].platforms.size(), 1u);
+	const PlatformRecipe &own = recipes[0].platforms.at(Platform::Windows);
+	CHECK(own.readings.empty() && own.signature);
+	CHECK(own.signature->library == Library::Server);
+	CHECK_EQ(symbol_of(own.signature->function), std::string());
+	CHECK_EQ(symbol_of(recipes[1].platforms.at(Platform::Windows).signature->function), std::string("_ZN1C1fEv"));
+	const FunctionRef &by_call = recipes[1].platforms.at(Platform::Windows64).signature->function;
+	const auto &site = *std::get<std::shared_ptr<const CallSite>>(by_call.by);
+	CHECK_EQ(symbol_of(site.caller), std::string("_ZN1C1gEv"));
+	CHECK_EQ(site.pattern.source(), std::string("(call) "));
+	CHECK(site.nth == 3u);
+	// The calling function can be named by a call in turn.
+	const auto chained = parse_recipes("[\"s\"]\n"
+	                                   "library = \"server\"\n"
+	                                   "[\"s\".windows]\n"
+	                                   "via = { via_text = \"outer\", via_pattern = '(call) a' }\n"
+	                                   "via_pattern = '(call) b'\n");
+	const auto &outer = *std::get<std::shared_ptr<const CallSite>>(
+	    chained[0].platforms.at(Platform::Windows).signature->function.by);
+	const auto &inner = *std::get<std::shared_ptr<const CallSite>>(outer.caller.by);
+	CHECK_EQ(std::get<FunctionRef::Text>(inner.caller.by).text, std::string("outer"));
+	CHECK_EQ(inner.pattern.source(), std::string("(call) a"));
+	CHECK_THROWS(parse_recipes("[\"s\"]\nlibrary = \"server\"\n[\"s\".windows]\n"
+	                           "via = { pattern = '(x)' }\nvia_pattern = '(call) b'\n"),
+	             RecipeError, "a table as \"via\"");
+}
+
+void a_vtable_recipe_takes_windows_tables() {
+	const auto recipes = parse_recipes("[\"v\"]\n"
+	                                   "library = \"engine\"\n"
+	                                   "vtable = \"CNetChan\"\n"
+	                                   "method = \"m\"\n"
+	                                   "windows = {}\n");
+	CHECK_EQ(recipes[0].platforms.size(), 3u);
+	CHECK_EQ(std::get<VtableStep>(recipes[0].platforms.at(Platform::Windows).readings.front().how).method, std::string("m"));
+}
+
+void rejects_windows_keys_that_do_not_fit() {
+	const std::string head = "[\"m\"]\nlibrary = \"engine\"\n";
+	CHECK_THROWS(parse_recipes(head + "function = \"f\"\npattern = '(a)'\ntext = \"t\"\n"), RecipeError,
+	             "belong in a \"windows\"");
+	CHECK_THROWS(parse_recipes(head + "windows = { via = \"f\" }\n"), RecipeError, "\"via_pattern\"");
+	CHECK_THROWS(parse_recipes(head + "windows = { via = \"f\", via_pattern = 'x' }\n"), RecipeError,
+	             "\"via_pattern\" needs a capture group");
+	CHECK_THROWS(parse_recipes(head + "vtable = \"C\"\nmethod = \"m\"\nwindows = { text = \"t\" }\n"), RecipeError,
+	             "give either");
+	CHECK_THROWS(parse_recipes(head + "windows = { pattern = '(a)' }\n"), RecipeError, "\"function\", \"text\" or \"via\"");
+	CHECK_THROWS(parse_recipes(head + "windows = 1\n"), RecipeError, "\"windows\" must be a table");
+}
 
 void a_member_recipe_reads_the_captured_number() {
 	CHECK_EQ(evaluate_member(member_step("number", "^mov eax, \\[ecx\\+(0x[0-9a-f]+)\\]$"), kListing), 0x5354L);
@@ -196,10 +278,17 @@ void an_operand_recipe_gives_the_bytes_of_the_number() {
 	             RecipeError, "captured 5354 in \"mov eax, [ecx+0x5354]\", which holds it 0 time(s)");
 }
 
-void a_member_recipe_needs_the_listing_of_its_function() {
-	const FunctionListing other("g", 0, {{0, 1, "ret", {}}});
-	CHECK_THROWS(evaluate_member(member_step("number", "(ret)"), other), std::invalid_argument,
-	             "the recipe reads f, the listing is of g");
+void a_recipe_has_one_signature_per_platform() {
+	// A value and a signature of one name: one table each.
+	const auto both = parse_recipes("[[\"F\"]]\nlibrary = \"server\"\nwindows = {}\n"
+	                                "[[\"F\"]]\nlibrary = \"server\"\nfunction = \"f\"\npattern = '(x)'\n"
+	                                "windows = { text = \"t\" }\n");
+	const PlatformRecipe &windows = both[0].platforms.at(Platform::Windows);
+	CHECK(windows.signature.has_value());
+	CHECK_EQ(windows.readings.size(), 1u);
+	CHECK_THROWS(parse_recipes("[[\"F\"]]\nlibrary = \"server\"\nwindows = {}\n"
+	                           "[[\"F\"]]\nlibrary = \"server\"\nwindows = { text = \"t\" }\n"),
+	             RecipeError, "recipe \"F\" #2: a second signature for \"windows\": a name has one signature per platform");
 }
 
 } // namespace
@@ -212,9 +301,13 @@ int main() {
 	RUN_TEST(games_of_the_file_apply_unless_a_recipe_has_its_own);
 	RUN_TEST(rejects_games_that_do_not_fit);
 	RUN_TEST(names_the_recipe_and_key_of_an_error);
+	RUN_TEST(windows_tables_add_platforms_without_limiting_linux);
+	RUN_TEST(a_windows_table_without_a_pattern_is_a_signature);
+	RUN_TEST(a_vtable_recipe_takes_windows_tables);
+	RUN_TEST(rejects_windows_keys_that_do_not_fit);
 	RUN_TEST(a_member_recipe_reads_the_captured_number);
 	RUN_TEST(a_position_recipe_gives_the_instruction_of_the_group);
 	RUN_TEST(an_operand_recipe_gives_the_bytes_of_the_number);
-	RUN_TEST(a_member_recipe_needs_the_listing_of_its_function);
+	RUN_TEST(a_recipe_has_one_signature_per_platform);
 	return gdr_test::exit_code();
 }

@@ -44,7 +44,8 @@ vtable index of `CNetChan::SendNetMsg` and the offset of `m_NetChannel` inside `
 }
 ```
 
-The Windows values stay yours to maintain. The tools compute only `linux` and `linux64` values.
+This tutorial computes the `linux` and `linux64` values. The Windows values are computed the same way once a
+recipe has a `windows` table, see [Windows recipes](windows-recipes.md); without one they stay as they are.
 
 ## Step 1: Get gamedata-check
 
@@ -252,8 +253,8 @@ requests**.
 From now on:
 
 - Every six hours, the `update` job checks the current TF2 build. If a value changed, it opens a pull request titled
-  "Update gamedata for TF2 depot manifest ...". If a recipe stopped working, the job fails and its summary lists what
-  needs a look; values that did change still go into the pull request.
+  "Update gamedata for TF2 depot 232256 manifest ..., depot 232255 manifest ...". If a recipe stopped working, the
+  job fails and its summary lists what needs a look; values that did change still go into the pull request.
 - Every push to `main` and every pull request runs the `check` job, which fails when a value in the repository does
   not match the current build.
 

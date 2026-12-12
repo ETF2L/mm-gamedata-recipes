@@ -16,6 +16,8 @@ your message.
 - [Failed values: memory patches and addresses](#failed-values-memory-patches-and-addresses)
 - [Other report lines](#other-report-lines)
 - [GitHub Action](#github-action)
+- [Windows values](#windows-values)
+- [gamedata-windows](#gamedata-windows)
 
 ## After a game update
 
@@ -61,6 +63,7 @@ gamedata-check: gamedata/mystats.games.recipes.toml: recipe "CBaseClient::m_NetC
 | `"games" must be a non-empty array of game section names` | Write `games = ["tf"]` |
 | `"games" must hold non-empty strings, the names of game sections` | An entry of `games` is empty or not a string |
 | `"games" applies to the whole recipe, not to one platform` | Move `games` out of the `linux` or `linux64` table |
+| `a second signature for "<platform>": a name has one signature per platform` | Two tables of a [recipe with several readings](recipes.md#several-recipes-for-one-value) compute the Windows signature of its name. Keep one; the others must have a `pattern` or a `vtable` |
 | `"games" differs from that of an earlier table of the recipe` | All tables of a [recipe with several readings](recipes.md#several-recipes-for-one-value) that give `games` must give the same list |
 | `cannot read <path>: No such file or directory` | The recipe file `<name>.recipes.toml` is not next to `<name>.txt` |
 
@@ -120,7 +123,9 @@ These appear as `failed` lines in the report. Only the value concerned fails.
 | `<name> is not a function with a size` | The symbol is data or has no recorded size, so it cannot be disassembled |
 | `cannot decode <function> at offset <n>` / `cannot format <function> at offset <n>` | The function contains bytes the disassembler cannot handle. This is rare; pick another function |
 | `no file contents at address <n>` | The symbol points to memory without contents in the file. Pick another function |
-| `<path> is not a file` / `cannot read <path>` | The binary exists but cannot be read |
+| `<path> is not a file` / `cannot read <path>` / `cannot inspect <path>: <reason>` | The binary exists but cannot be read |
+| `<path> is neither an ELF nor a PE file` | The file at the binary's path is no server binary. Download it again |
+| `<path> is a Windows binary, not one for <platform>` / `<path> is a Linux binary, not one for <platform>` | A Linux path holds a DLL, or a Windows path an ELF file. Check the layout of the server folder |
 | `<path>: not an ELF file` / `<path>: not a little-endian x86 or x86-64 ELF file` | The file at the binary's path is not a Linux x86 shared object |
 | `<path>: truncated ELF file: ...` | The binary is incomplete, for example from an interrupted download. Download it again |
 
@@ -145,13 +150,14 @@ See [Memory patches and addresses](mempatches-and-addresses.md) for background.
 |---|---|
 | `skipped ... no engine binary for linux64` | The binary is not in the server folder. Add it, or ignore the line: skipped values do not change the exit code |
 | `failed - - <name>: has a recipe but no offset in <file>` | The recipe's name does not match any value of the gamedata file in the game sections it applies to. Check the spelling and the recipe's `games` |
+| `failed - - <name>: has a recipe but no signature in <file>` | The recipe has a [signature table](windows-recipes.md#signature-recipes), but the gamedata file has no `"Signatures"` entry of its name in the game sections it applies to. Add the entry with its `"library"` and Linux values; `--write` then adds the Windows ones |
 | `failed ... "<text>" is not a whole number` | The value in the gamedata file is not a number |
 | `failed ... <old> -> <new>, not written: <reason>` | `--write` could not write the file. It is unchanged |
 | `differs ... Keys/<name>: <old> -> <new> (a key of every platform, never written)` | A key without platform sections differs from the binaries. It holds the Windows value too, so change it by hand, or give it platform sections |
-| `failed ... the recipes disagree: #1: <a>; #2: <b>` | A value with several recipes got different results. At least one recipe found the wrong instruction |
+| `failed ... the recipes disagree: #1: <a>; #2: <b>` | A value with several recipes got different results. At least one recipe found the wrong instruction. For a patch or an address on Windows, the readings also disagree when they find places in different functions, and each reading then names its function: `#1: <a> into the function at <address>` |
 
-A recipe for a value that has only `windows` entries in the gamedata file produces no line at all. Only `linux` and
-`linux64` values are computed.
+A recipe without [Windows tables](windows-recipes.md) for a value that has only `windows` entries in the gamedata
+file produces no line at all.
 
 ## GitHub Action
 
@@ -182,3 +188,53 @@ See [Letting your checks run on the action's pull requests](github-action.md#let
 **I closed the pull request, and it does not come back.** That is intended, see
 [Declining an update](github-action.md#declining-an-update). Delete the branch `gamedata-recipes/update` (or your
 `pr-branch`) to get it back.
+
+## Windows values
+
+Lines of `gamedata-check` for the Windows values of recipes with [Windows tables](windows-recipes.md):
+
+| Detail | Cause | Fix |
+|---|---|---|
+| `missing ... <value>` | The recipe computes a value the file does not have | `gamedata-check --write` adds it |
+| `differs ... the file's matches nowhere -> <signature>` | The function changed in a game update, or the signature was mistyped | `--write` replaces it |
+| `differs ... the file's matches <n> times -> <signature>` | The file's signature is too short | `--write` replaces it |
+| `differs ... the file's is no signature (...) -> <signature>` | The file's value is empty or not written as `\xHH` bytes | `--write` replaces it |
+| `differs ... the file's has fixed bytes on an address that Windows relocates -> <signature>` | The file's signature spells out an absolute address, which differs on every start of the server | `--write` replaces it with one that has `\x2A` there |
+| `differs ... the file's matches at <address>, not at sub_A -> <signature>` | The file's signature leads to another place than the start of the function the recipe names | `--write` replaces it; if you are sure of yours, the recipe names the wrong function |
+| `skipped ... no <library> binary for <platform>` | A Windows value needs the Windows binary and the Linux one of the same word size | Fetch all eight binaries of one build: `scripts/fetch-binaries.sh <server-dir>` |
+| `failed ... only weak evidence for the Windows counterpart of <symbol> (best: sub_A, ...)` | The tool cannot prove which Windows function the Linux symbol is | Confirm `sub_A` by comparing the listings (`gamedata-windows disassemble`), then name the function by `text` or `via` |
+| `failed ... the Linux binary has no function <symbol>` | The recipe names its function by a Linux symbol that is not in the Linux binary of the same word size | Check the mangled name with `gamedata-windows symbols`; the `linux64` symbol may differ from the `linux` one |
+| `failed ... symbol <symbol> is defined at several addresses` | Several local Linux functions share the symbol, so it names no one function | Name the Windows function by `text` or `via` |
+| `failed ... nothing points to a Windows counterpart of <symbol>` | No evidence at all; the function may be inlined on Windows | Name it by `text` or `via`, or drop the Windows table when the function does not exist on Windows |
+| `failed ... <n> Windows functions refer to the text "..."` | `text` must be the whole string and have exactly one user | Check it with `gamedata-windows strings`; choose another text or `via` |
+| `failed ... "via_pattern" in sub_A marks "<instruction>", which calls no function directly` | The capture group is not on a `call` or `jmp` to a function | Put the group on the call: `(call) ` |
+| `failed ... pattern ... matched <n> times` | As for Linux patterns, see [Failed values: patterns](#failed-values-patterns) | Print the Windows listing with `gamedata-windows disassemble` and adjust |
+| `failed ... the translation of <vtable> gives <n> slots, which no Windows vtable of <class> has` | The vtable rules do not explain this class | Drop the Windows table, take the index from `gamedata-windows vtable` after confirming the function, and maintain it by hand |
+| `failed ... has no slot in the Windows vtable of <class>` | The method overrides a function of a second base class | See [vtable](gamedata-windows.md#vtable-indices-on-both-systems) |
+| `failed ... its signature "<name>" must match once in sub_A, at or before the place the recipe finds` | A patch or address counts from its signature, which is missing, broken or of another function | Give the signature a recipe (`--write` then writes it first), or fix it by hand |
+| `failed ... its recipe finds it <n> bytes (...) into sub_A, but the file has no "<platform>" section for it` | The recipe found the place, but the patch or address has no Windows section | Add the section with `"verify"` and `"patch"`, then run `--write` |
+| `failed ... at <position>: the verify bytes are not there (byte <n> differs)` / `at <position>: the patch ends inside an instruction` | The patch's bytes do not fit the instruction at the place | Take `"verify"` and the length of `"patch"` from the Windows listing |
+| `failed ... the recipe reads <library>, SourceMod looks the signature up in <library>` | The signature recipe's `library` is not the `"library"` of the `"Signatures"` entry the server reads the platform's value from | Make the two agree |
+| `failed ... its recipe reads <library>, its signature "<name>" is in <library>` | A patch or address counts from a signature that SourceMod looks up in another library than the one its recipe reads | Make the recipe's `library` that of the signature |
+| `failed ... the code of sub_A is in the binary <n> times: it has no unique signature` | The function is byte for byte like others | There is no signature for it |
+| `failed ... cannot decode <function> at offset <n>` / `cannot format <function> at offset <n>` | The function contains bytes the disassembler cannot handle. This is rare | Name another function, by `text` or `via` |
+
+## gamedata-windows
+
+Messages of [`gamedata-windows`](gamedata-windows.md). They are prefixed with `gamedata-windows:` and exit with 2.
+
+| Message | Cause | Fix |
+|---|---|---|
+| `<path> is missing` | The server directory has no such binary | Fetch the Linux and Windows binaries of one build, see [The server directory](gamedata-windows.md#the-server-directory) |
+| `<path> is neither an ELF nor a PE file` | The file is no server binary | Download it again |
+| `unknown Windows platform "<x>" (known: windows, windows64)` | The command compares a Windows binary with its Linux partner and needs the Windows platform | Give `windows` or `windows64` |
+| `unknown platform "<x>" (known: linux, linux64, windows, windows64)` | A misspelled platform | Give one of the four |
+| `unknown library "<x>" (known: engine, server)` | A misspelled library | Give `engine` or `server` |
+| `no symbol "<x>" (give the mangled name, ...)` | The Linux binary has no function symbol of that name | Search it: `gamedata-windows symbols <server-dir> <library> linux '<part>'` |
+| `symbol <x> is defined at several addresses` | Several local functions of the Linux binary share the symbol | Give the address of the one you mean instead |
+| `"<x>" is no address (...) and no signature` | A Windows function is named by an address or a signature | Give `sub_10398640`, `0x10398640` or a signature in single quotes |
+| `the signature matches nowhere` / `more than once` | A signature given as `<function>` must match exactly once | Check it with `gamedata-windows scan` |
+| `no function at 0x<address>` | The address is not in the code of any function | Check the address |
+| `symbols are in the Linux binaries only` | `symbols` was run on a Windows platform | Give `linux` or `linux64` |
+| `the Linux binary has no vtable of a class "<x>"` | No `_ZTV` symbol of that class | Check the spelling; classes in namespaces are written `Outer::Inner` |
+| `<path>: line <n>: ...` | The gamedata file or, for `propose`, its recipe file has a syntax error | See [Errors in a gamedata file](#errors-in-a-gamedata-file) and [Errors in a recipe file](#errors-in-a-recipe-file) |

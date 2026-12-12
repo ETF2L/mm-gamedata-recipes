@@ -23,8 +23,9 @@ namespace {
 
 // Constant-initialised, so that recipes can be parsed while the globals of
 // other translation units are initialised.
-constexpr std::array<std::string_view, 8> kStepKeys = {"library", "vtable", "method", "function",
-                                                       "pattern", "nth",    "add",    "value"};
+constexpr std::array<std::string_view, 13> kStepKeys = {"library", "vtable",   "method",      "function", "text",
+                                                        "pattern", "nth",      "add",         "value",    "via",
+                                                        "via_text", "via_pattern", "via_nth"};
 constexpr std::string_view kGamesKey = "games";
 
 bool is_step_key(std::string_view key) {
@@ -32,9 +33,11 @@ bool is_step_key(std::string_view key) {
 }
 
 struct Fields {
-	std::optional<std::string> library, vtable, method, function, pattern, value;
-	std::optional<unsigned> nth;
+	std::optional<std::string> library, vtable, method, function, text, pattern, value, via, via_text, via_pattern;
+	std::optional<unsigned> nth, via_nth;
 	std::optional<std::int64_t> add;
+	// "via" as a table: the calling function is itself named by a call.
+	std::shared_ptr<const Fields> via_call;
 };
 
 // label: the recipe as an error names it, "<name>" or "<name>" #<n>
@@ -94,13 +97,26 @@ void read_fields(const std::string &recipe, const toml::table &table, Fields &fi
 		if (!is_step_key(key)) {
 			fail(recipe, "unknown key \"" + key + "\"");
 		}
-		if (key == "nth") {
+		if (key == "nth" || key == "via_nth") {
 			const auto nth = node.value<std::int64_t>();
 			if (!nth || *nth < 1 || *nth > std::numeric_limits<unsigned>::max()) {
-				fail(recipe, "\"nth\" must be a whole number from 1 to " +
+				fail(recipe, "\"" + key + "\" must be a whole number from 1 to " +
 				                 std::to_string(std::numeric_limits<unsigned>::max()));
 			}
-			fields.nth = static_cast<unsigned>(*nth);
+			(key == "nth" ? fields.nth : fields.via_nth) = static_cast<unsigned>(*nth);
+			continue;
+		}
+		if (key == "via" && node.is_table()) {
+			Fields nested;
+			read_fields(recipe, *node.as_table(), nested, true);
+			const bool only_names_a_call = !nested.library && !nested.vtable && !nested.method && !nested.function &&
+			                               !nested.text && !nested.pattern && !nested.nth && !nested.add &&
+			                               !nested.value;
+			if (!only_names_a_call) {
+				fail(recipe, "a table as \"via\" takes \"via\", \"via_text\", \"via_pattern\" and \"via_nth\" only");
+			}
+			fields.via.reset();
+			fields.via_call = std::make_shared<const Fields>(std::move(nested));
 			continue;
 		}
 		if (key == "add") {
@@ -115,6 +131,10 @@ void read_fields(const std::string &recipe, const toml::table &table, Fields &fi
 		              : key == "vtable" ? fields.vtable
 		              : key == "method" ? fields.method
 		              : key == "function" ? fields.function
+		              : key == "text" ? fields.text
+		              : key == "via" ? fields.via
+		              : key == "via_text" ? fields.via_text
+		              : key == "via_pattern" ? fields.via_pattern
 		              : key == "value" ? fields.value
 		                                  : fields.pattern;
 		field = string_field(recipe, key, node);
@@ -122,24 +142,69 @@ void read_fields(const std::string &recipe, const toml::table &table, Fields &fi
 }
 
 std::string vtable_symbol(const std::string &recipe, const std::string &vtable) {
-	if (vtable.rfind("_ZTV", 0) == 0) {
-		return vtable;
-	}
-	if (vtable.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
+	const auto symbol = vtable_symbol_of(vtable);
+	if (!symbol) {
 		fail(recipe, "\"vtable\" must be a plain class name or a _ZTV symbol, not \"" + vtable + "\"");
 	}
-	return "_ZTV" + std::to_string(vtable.size()) + vtable;
+	return *symbol;
 }
 
-Pattern compile_pattern(const std::string &recipe, const std::string &source) {
+// key: the pattern's key, for errors.
+Pattern compile_pattern(const std::string &recipe, const std::string &source, const std::string &key = "pattern") {
 	try {
 		return Pattern::compile(source);
 	} catch (const PatternError &error) {
-		fail(recipe, std::string("\"pattern\" ") + error.what());
+		fail(recipe, "\"" + key + "\" " + error.what());
 	}
 }
 
-Step make_step(const std::string &recipe, const Fields &fields) {
+bool has_call_site_keys(const Fields &fields) {
+	return fields.via || fields.via_call || fields.via_text || fields.via_pattern || fields.via_nth;
+}
+
+// The function a call names: the target of the call that the
+// "via_pattern" marks in the function "via" (a Linux symbol, or a table
+// naming it by a call in turn) or "via_text" names.
+std::shared_ptr<const CallSite> make_call_site(const std::string &recipe, const Fields &fields) {
+	if ((!fields.via && !fields.via_call && !fields.via_text) || !fields.via_pattern) {
+		fail(recipe, "a function named by its call needs \"via\" or \"via_text\", and \"via_pattern\"");
+	}
+	FunctionRef caller = fields.via        ? FunctionRef{*fields.via}
+	                     : fields.via_call ? FunctionRef{make_call_site(recipe, *fields.via_call)}
+	                                       : FunctionRef{FunctionRef::Text{*fields.via_text}};
+	return std::make_shared<const CallSite>(
+	    CallSite{std::move(caller), compile_pattern(recipe, *fields.via_pattern, "via_pattern"), fields.via_nth});
+}
+
+// The function the fields name: by a call, else by a text, else by the
+// symbol of "function" (empty without one). A call or a text replaces an
+// inherited symbol.
+FunctionRef make_function_ref(const std::string &recipe, const Fields &fields) {
+	if (has_call_site_keys(fields)) {
+		return {make_call_site(recipe, fields)};
+	}
+	if (fields.text) {
+		return {FunctionRef::Text{*fields.text}};
+	}
+	return {fields.function.value_or("")};
+}
+
+// Whether the fields are those of a vtable recipe, or of a member recipe.
+bool has_vtable_keys(const Fields &fields) {
+	return fields.vtable || fields.method;
+}
+
+bool has_member_keys(const Fields &fields) {
+	return fields.pattern || fields.nth || fields.add || fields.value;
+}
+
+// Whether the fields of a Windows table form a signature recipe: they name
+// a function, and nothing else.
+bool is_signature(const Fields &fields) {
+	return !has_vtable_keys(fields) && !has_member_keys(fields);
+}
+
+Library library_of(const std::string &recipe, const Fields &fields) {
 	if (!fields.library) {
 		fail(recipe, "\"library\" is missing");
 	}
@@ -147,8 +212,24 @@ Step make_step(const std::string &recipe, const Fields &fields) {
 	if (!library) {
 		fail(recipe, "unknown library \"" + *fields.library + "\" (known: engine, server)");
 	}
-	const bool is_vtable = fields.vtable || fields.method;
-	const bool is_member = fields.function || fields.pattern || fields.nth || fields.add || fields.value;
+	return *library;
+}
+
+Step make_step(const std::string &recipe, const Fields &fields, Platform platform) {
+	const Library library = library_of(recipe, fields);
+	const bool is_vtable = has_vtable_keys(fields);
+	if (is_windows(platform)) {
+		if (is_vtable && (has_member_keys(fields) || fields.text)) {
+			fail(recipe, "give either \"vtable\" and \"method\" or a function with or without a \"pattern\"");
+		}
+		if (is_vtable && has_call_site_keys(fields)) {
+			fail(recipe, "\"via\" names a function, which a vtable recipe does not need");
+		}
+	} else if (fields.text || has_call_site_keys(fields)) {
+		fail(recipe, "\"text\" and \"via\" name a function of a Windows binary: they belong in a \"windows\" or "
+		             "\"windows64\" table");
+	}
+	const bool is_member = fields.function || fields.text || has_call_site_keys(fields) || has_member_keys(fields);
 	if (is_vtable == is_member) {
 		fail(recipe, "give either \"vtable\" and \"method\" or \"function\" and \"pattern\"");
 	}
@@ -156,10 +237,11 @@ Step make_step(const std::string &recipe, const Fields &fields) {
 		if (!fields.vtable || !fields.method) {
 			fail(recipe, "a vtable recipe needs \"vtable\" and \"method\"");
 		}
-		return {*library, VtableStep{vtable_symbol(recipe, *fields.vtable), *fields.method}};
+		return {library, VtableStep{vtable_symbol(recipe, *fields.vtable), *fields.method}};
 	}
-	if (!fields.function || !fields.pattern) {
-		fail(recipe, "a member recipe needs \"function\" and \"pattern\"");
+	if ((!fields.function && !fields.text && !has_call_site_keys(fields)) || !fields.pattern) {
+		fail(recipe, is_windows(platform) ? "a member recipe needs \"function\", \"text\" or \"via\", and \"pattern\""
+		                                  : "a member recipe needs \"function\" and \"pattern\"");
 	}
 	Pattern pattern = compile_pattern(recipe, *fields.pattern);
 	const std::int64_t add = fields.add.value_or(0);
@@ -174,17 +256,32 @@ Step make_step(const std::string &recipe, const Fields &fields) {
 	if (kind == kinds.end()) {
 		fail(recipe, "\"value\" must be \"number\", \"position\" or \"operand\"");
 	}
-	return {*library,
-	        MemberStep{*fields.function, std::move(pattern), fields.nth, static_cast<long>(add), kind->second}};
+	return {library, MemberStep{make_function_ref(recipe, fields), std::move(pattern), fields.nth,
+	                            static_cast<long>(add), kind->second}};
 }
 
-// Adds the steps of one recipe table to the offset's recipe.
+// Adds what one recipe table computes on a platform to the recipe.
+void add_to_platform(Recipe &recipe, const std::string &label, const Fields &fields, Platform platform) {
+	PlatformRecipe &on_platform = recipe.platforms[platform];
+	if (!is_windows(platform) || !is_signature(fields)) {
+		on_platform.readings.push_back(make_step(label, fields, platform));
+		return;
+	}
+	if (on_platform.signature) {
+		fail(label, std::string("a second signature for \"") + platform_key(platform) +
+		                "\": a name has one signature per platform");
+	}
+	on_platform.signature = SignatureRecipe{library_of(label, fields), make_function_ref(label, fields)};
+}
+
+// Adds the readings and signatures of one recipe table to the recipe.
 void add_steps(Recipe &recipe, const std::string &label, const toml::table &table) {
 	Fields shared;
 	read_fields(label, table, shared, false);
 
-	bool has_platform_table = false;
-	for (const Platform platform : {Platform::Linux, Platform::Linux64}) {
+	bool has_linux_table = false;
+	bool has_windows_table = false;
+	for (const Platform platform : {Platform::Linux, Platform::Linux64, Platform::Windows, Platform::Windows64}) {
 		const toml::node *node = table.get(platform_key(platform));
 		if (node == nullptr) {
 			continue;
@@ -194,12 +291,15 @@ void add_steps(Recipe &recipe, const std::string &label, const toml::table &tabl
 		}
 		Fields fields = shared;
 		read_fields(label, *node->as_table(), fields, true);
-		recipe.steps[platform].push_back(make_step(label, fields));
-		has_platform_table = true;
+		add_to_platform(recipe, label, fields, platform);
+		(is_windows(platform) ? has_windows_table : has_linux_table) = true;
 	}
-	if (!has_platform_table) {
-		for (const Platform platform : {Platform::Linux, Platform::Linux64}) {
-			recipe.steps[platform].push_back(make_step(label, shared));
+	// Without a Linux table, the table's own keys are the recipe of both
+	// Linux platforms; next to Windows tables only when they form one.
+	const bool is_linux_recipe = has_vtable_keys(shared) || has_member_keys(shared);
+	if (!has_linux_table && (!has_windows_table || is_linux_recipe)) {
+		for (const Platform platform : kLinuxPlatforms) {
+			add_to_platform(recipe, label, shared, platform);
 		}
 	}
 }
@@ -304,6 +404,17 @@ long operand_position_of(const PatternMatch &match, const FunctionListing &listi
 
 } // namespace
 
+std::optional<std::string> vtable_symbol_of(const std::string &vtable) {
+	if (vtable.rfind("_ZTV", 0) == 0) {
+		return vtable;
+	}
+	if (vtable.empty() ||
+	    vtable.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
+		return std::nullopt;
+	}
+	return "_ZTV" + std::to_string(vtable.size()) + vtable;
+}
+
 std::vector<Recipe> parse_recipes(std::string_view toml_text) {
 	toml::table document;
 	try {
@@ -369,10 +480,7 @@ long evaluate_vtable(const VtableStep &step, const ElfImage &image) {
 }
 
 long evaluate_member(const MemberStep &step, const FunctionListing &listing) {
-	if (step.function != listing.function()) {
-		throw std::invalid_argument("the recipe reads " + step.function + ", the listing is of " + listing.function());
-	}
-	const PatternMatch match = step.pattern.find_nth(listing.text(), step.function, step.nth);
+	const PatternMatch match = step.pattern.find_nth(listing.text(), listing.function(), step.nth);
 	const std::string &pattern = step.pattern.source();
 	switch (step.value) {
 	case MemberStep::Value::Position:

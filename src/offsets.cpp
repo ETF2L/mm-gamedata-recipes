@@ -4,113 +4,27 @@
 
 #include <algorithm>
 #include <exception>
-#include <functional>
-#include <map>
 #include <stdexcept>
-#include <tuple>
-#include <utility>
+#include <variant>
 
-#include "gamedata_recipes/disassembly.hpp"
-#include "gamedata_recipes/elf.hpp"
+#include "gamedata_recipes/binary.hpp"
+#include "gamedata_recipes/tf2_gamedata.hpp"
 
 namespace gamedata_recipes {
 
 namespace {
 
-// The listings of the functions that recipes read, each decoded once per
-// evaluation, however many readings and checks need it.
-class Listings {
-public:
-	// Throws as FunctionListing::disassemble does.
-	const FunctionListing &of(Library library, Platform platform, const ElfImage &image,
-	                          const std::string &function) {
-		auto key = std::make_tuple(library, platform, function);
-		const auto cached = listings_.find(key);
-		if (cached != listings_.end()) {
-			return cached->second;
-		}
-		return listings_.emplace(std::move(key), FunctionListing::disassemble(image, function)).first->second;
-	}
-
-private:
-	std::map<std::tuple<Library, Platform, std::string>, FunctionListing> listings_;
-};
-
-// Never throws: a binary that cannot be loaded or a step that finds nothing
-// is a failed reading.
-Reading read_step(const Step &step, Platform platform, const BinaryLookup &find_binary, Listings &listings) {
-	try {
-		const ElfImage *image = find_binary(step.library, platform);
-		if (image == nullptr) {
-			return {Reading::Status::MissingBinary, 0,
-			        std::string("no ") + library_key(step.library) + " binary for " + platform_key(platform)};
-		}
-		if (const auto *vtable = std::get_if<VtableStep>(&step.how)) {
-			return {Reading::Status::Value, evaluate_vtable(*vtable, *image), {}};
-		}
-		const auto &member = std::get<MemberStep>(step.how);
-		const FunctionListing &listing = listings.of(step.library, platform, *image, member.function);
-		return {Reading::Status::Value, evaluate_member(member, listing), {}};
-	} catch (const std::exception &error) {
-		return {Reading::Status::Failed, 0, error.what()};
-	}
-}
-
-// Of a MemPatches value: why the patch does not fit at that position of its
-// function, none when it does: the "verify" bytes must stand there and the
-// "patch" must end on an instruction boundary. listing: that of the
-// patch's function.
-std::optional<std::string> patch_problem(const PatchFields &patch, const ElfImage &image,
-                                         const FunctionListing &listing, long position) {
-	const Symbol &function = image.symbol(patch.signature_symbol);
-	const auto verify = parse_patch_bytes(patch.verify);
-	const auto actual = image.bytes_at(function.address + static_cast<std::uint64_t>(position), verify.size());
-	for (std::size_t i = 0; i < verify.size(); ++i) {
-		if (verify[i] != '*' && verify[i] != actual[i]) {
-			return "the verify bytes are not there (byte " + std::to_string(i) + " differs)";
-		}
-	}
-	const auto patch_end = static_cast<std::uint64_t>(position) + parse_patch_bytes(patch.patch).size();
-	if (!listing.is_instruction_boundary(patch_end)) {
-		return "the patch ends inside an instruction";
-	}
-	return std::nullopt;
-}
-
-// The outcome of a computed MemPatches value, after its verification in the
-// binary its recipes read.
-Outcome verify_patch(const Outcome &computed, const PatchFields &patch, Library library,
-                     const BinaryLookup &find_binary, Listings &listings) {
-	const OffsetEntry &entry = *computed.entry;
-	try {
-		const ElfImage &image = *find_binary(library, computed.platform);
-		const FunctionListing &listing = listings.of(library, computed.platform, image, patch.signature_symbol);
-		const auto problem = patch_problem(patch, image, listing, computed.value);
-		if (problem) {
-			return {&entry, computed.platform, Outcome::Status::Failed, 0,
-			        "at " + format_like(entry.value, computed.value) + ": " + *problem};
-		}
-	} catch (const std::exception &error) {
-		return {&entry, computed.platform, Outcome::Status::Failed, 0, error.what()};
-	}
-	return computed;
-}
-
-Outcome evaluate_entry(const SelectedEntry &selected, const BinaryLookup &find_binary, Listings &listings) {
-	const OffsetEntry &entry = *selected.entry;
-	if (const auto problem = recipe_problem(entry, *selected.steps)) {
-		return {&entry, selected.platform, Outcome::Status::Failed, 0, *problem};
-	}
-	std::vector<Reading> readings;
-	for (const Step &step : *selected.steps) {
-		readings.push_back(read_step(step, selected.platform, find_binary, listings));
-	}
-	const Outcome outcome = combine_readings(entry, selected.platform, readings);
+// The symbol the signature of a patch's or an address's entry names on the
+// platform, as a TF2 server reads the file; empty for other entries.
+std::string signature_symbol_of(const std::vector<SignatureEntry> &signatures, const OffsetEntry &entry,
+                                Platform platform) {
 	const auto *patch = std::get_if<PatchFields>(&entry.fields);
-	if (outcome.status != Outcome::Status::Computed || patch == nullptr) {
-		return outcome;
+	const auto *address = std::get_if<AddressFields>(&entry.fields);
+	if (patch == nullptr && address == nullptr) {
+		return {};
 	}
-	return verify_patch(outcome, *patch, selected.steps->front().library, find_binary, listings);
+	const SignatureEntry *signature = signature_named(signatures, patch != nullptr ? patch->signature : address->signature);
+	return signature != nullptr ? symbol_on(*signature, platform) : std::string();
 }
 
 } // namespace
@@ -135,26 +49,26 @@ std::vector<SelectedEntry> select_entries(const std::vector<OffsetEntry> &entrie
 			entry_platforms = {*platform};
 		}
 		for (const Platform platform : entry_platforms) {
-			const auto steps = recipe->second->steps.find(platform);
-			if (steps != recipe->second->steps.end()) {
-				selected.push_back({&entry, platform, &steps->second});
+			const auto on_platform = recipe->second->platforms.find(platform);
+			if (on_platform != recipe->second->platforms.end() && !on_platform->second.readings.empty()) {
+				selected.push_back({&entry, platform, &on_platform->second.readings});
 			}
 		}
 	}
 	return selected;
 }
 
-std::optional<std::string> recipe_problem(const OffsetEntry &entry, const std::vector<Step> &steps) {
-	const Section section = entry.section();
+std::optional<std::string> recipe_problem(Section section, Platform platform, const std::vector<Step> &steps,
+                                          const std::string &signature_symbol) {
 	if (section == Section::Offsets || section == Section::Keys) {
 		return std::nullopt;
 	}
 	const bool is_patch = section == Section::MemPatches;
 	const std::string what = is_patch ? "patch" : "address";
-	const std::string signature_symbol = is_patch ? std::get<PatchFields>(entry.fields).signature_symbol
-	                                              : std::get<AddressFields>(entry.fields).signature_symbol;
-	if (signature_symbol.empty()) {
-		return "the " + what + "'s signature is no @symbol on " + entry.platform + ", so its function is unknown";
+	const bool names_functions_by_symbol = !is_windows(platform);
+	if (names_functions_by_symbol && signature_symbol.empty()) {
+		return "the " + what + "'s signature is no @symbol on " + platform_key(platform) +
+		       ", so its function is unknown";
 	}
 	for (const Step &step : steps) {
 		const auto *member = std::get_if<MemberStep>(&step.how);
@@ -166,8 +80,10 @@ std::optional<std::string> recipe_problem(const OffsetEntry &entry, const std::v
 		if (!is_position && !is_operand) {
 			return std::string("an address's recipes must have value = \"operand\" or \"position\"");
 		}
-		if (member->function != signature_symbol) {
-			return "a recipe reads " + member->function + ", the " + what + "'s signature is " + signature_symbol;
+		// The parser names every function of a Linux recipe by its symbol.
+		const std::string *function = names_functions_by_symbol ? &std::get<std::string>(member->function.by) : nullptr;
+		if (function != nullptr && *function != signature_symbol) {
+			return "a recipe reads " + *function + ", the " + what + "'s signature is " + signature_symbol;
 		}
 		if (step.library != steps.front().library) {
 			return "the " + what + "'s recipes read " + library_key(steps.front().library) + " and " +
@@ -177,10 +93,14 @@ std::optional<std::string> recipe_problem(const OffsetEntry &entry, const std::v
 	return std::nullopt;
 }
 
-Outcome combine_readings(const OffsetEntry &entry, Platform platform, const std::vector<Reading> &readings) {
+Reading combine_readings(const std::vector<Reading> &readings, bool are_places) {
 	if (readings.empty()) {
-		throw std::invalid_argument("no reading of " + entry.name + " to combine");
+		throw std::invalid_argument("no reading to combine");
 	}
+	const auto in_another_function = [&](const Reading &reading) {
+		return reading.status == Reading::Status::Value && reading.function != readings.front().function;
+	};
+	const bool names_functions = are_places && std::any_of(readings.begin(), readings.end(), in_another_function);
 	const bool numbered = readings.size() > 1;
 	std::string listed;
 	const Reading *missing_binary = nullptr;
@@ -189,45 +109,162 @@ Outcome combine_readings(const OffsetEntry &entry, Platform platform, const std:
 		const Reading &reading = readings[i];
 		listed += listed.empty() ? "" : "; ";
 		listed += numbered ? "#" + std::to_string(i + 1) + ": " : "";
-		listed += reading.status == Reading::Status::Value ? std::to_string(reading.value) : reading.message;
+		if (reading.status != Reading::Status::Value) {
+			listed += reading.message;
+		} else {
+			listed += std::to_string(reading.value);
+			listed += names_functions ? " into the function at " + hex(reading.function) : "";
+		}
 		failed = failed || reading.status == Reading::Status::Failed;
 		missing_binary = reading.status == Reading::Status::MissingBinary ? &reading : missing_binary;
 	}
 	if (failed) {
-		return {&entry, platform, Outcome::Status::Failed, 0, listed};
+		return {Reading::Status::Failed, 0, listed};
 	}
 	if (missing_binary != nullptr) {
-		return {&entry, platform, Outcome::Status::MissingBinary, 0, missing_binary->message};
+		return {Reading::Status::MissingBinary, 0, missing_binary->message};
 	}
 	const auto differs = [&](const Reading &reading) { return reading.value != readings.front().value; };
-	if (std::any_of(readings.begin(), readings.end(), differs)) {
-		return {&entry, platform, Outcome::Status::Failed, 0, "the recipes disagree: " + listed};
+	if (names_functions || std::any_of(readings.begin(), readings.end(), differs)) {
+		return {Reading::Status::Failed, 0, "the recipes disagree: " + listed};
 	}
-	return {&entry, platform, Outcome::Status::Computed, readings.front().value, {}};
+	return readings.front();
 }
 
-std::vector<Outcome> evaluate_offsets(const std::vector<OffsetEntry> &entries, const std::vector<Recipe> &recipes,
+std::optional<std::string> patch_problem(const PatchFields &patch, const std::uint8_t *bytes,
+                                         const FunctionListing &listing, std::uint64_t position) {
+	const std::vector<std::uint8_t> verify = parse_patch_bytes(patch.verify);
+	for (std::size_t i = 0; i < verify.size(); ++i) {
+		if (bytes == nullptr || (verify[i] != '*' && verify[i] != bytes[i])) {
+			return "the verify bytes are not there (byte " + std::to_string(i) + " differs)";
+		}
+	}
+	if (!listing.is_instruction_boundary(position + parse_patch_bytes(patch.patch).size())) {
+		return std::string("the patch ends inside an instruction");
+	}
+	return std::nullopt;
+}
+
+Outcome evaluate_value(const OffsetEntry *entry, Section section, Platform platform, const std::vector<Step> &steps,
+                       StepReader &reader, const std::string &signature_symbol) {
+	if (const auto problem = recipe_problem(section, platform, steps, signature_symbol)) {
+		return {entry, platform, Outcome::Status::Failed, 0, *problem};
+	}
+	const bool is_place = section == Section::MemPatches || section == Section::Addresses;
+	std::vector<Reading> readings;
+	for (const Step &step : steps) {
+		readings.push_back(reader.read(step, platform));
+	}
+	const Reading combined = combine_readings(readings, is_place);
+	if (combined.status == Reading::Status::MissingBinary) {
+		return {entry, platform, Outcome::Status::MissingBinary, 0, combined.message};
+	}
+	if (combined.status == Reading::Status::Failed) {
+		return {entry, platform, Outcome::Status::Failed, 0, combined.message};
+	}
+	const Outcome computed{entry, platform, Outcome::Status::Computed, combined.value, {}};
+	return is_place ? reader.place(computed, combined.function, steps.front().library) : computed;
+}
+
+const FunctionListing &ElfStepReader::listing_of(Library library, Platform platform, const ElfImage &image,
+                                                 const std::string &function) {
+	auto key = std::make_tuple(library, platform, function);
+	const auto cached = listings_.find(key);
+	if (cached != listings_.end()) {
+		return cached->second;
+	}
+	const FunctionListing &listing =
+	    listings_.emplace(std::move(key), FunctionListing::disassemble(image, function)).first->second;
+	listings_by_address_[std::make_tuple(library, platform, listing.address())] = &listing;
+	return listing;
+}
+
+Reading ElfStepReader::read(const Step &step, Platform platform) {
+	try {
+		const ElfImage *image = find_binary_(step.library, platform);
+		if (image == nullptr) {
+			return {Reading::Status::MissingBinary, 0,
+			        std::string("no ") + library_key(step.library) + " binary for " + platform_key(platform)};
+		}
+		if (const auto *vtable = std::get_if<VtableStep>(&step.how)) {
+			return {Reading::Status::Value, evaluate_vtable(*vtable, *image), {}};
+		}
+		const auto &member = std::get<MemberStep>(step.how);
+		const auto &symbol = std::get<std::string>(member.function.by);
+		const FunctionListing &listing = listing_of(step.library, platform, *image, symbol);
+		return {Reading::Status::Value, evaluate_member(member, listing), {}, listing.address()};
+	} catch (const std::exception &error) {
+		return {Reading::Status::Failed, 0, error.what()};
+	}
+}
+
+Outcome ElfStepReader::place(const Outcome &computed, std::uint64_t function, Library library) {
+	const OffsetEntry &entry = *computed.entry;
+	const auto *patch = std::get_if<PatchFields>(&entry.fields);
+	if (patch == nullptr) {
+		return computed;
+	}
+	const auto failed = [&](std::string message) {
+		return Outcome{&entry, computed.platform, Outcome::Status::Failed, 0, std::move(message)};
+	};
+	try {
+		const auto listed = listings_by_address_.find(std::make_tuple(library, computed.platform, function));
+		if (listed == listings_by_address_.end()) {
+			throw std::invalid_argument("no step has read the function at " + hex(function));
+		}
+		const FunctionListing &listing = *listed->second;
+		const ElfImage &image = *find_binary_(library, computed.platform);
+		const auto position = static_cast<std::uint64_t>(computed.value);
+		const std::vector<std::uint8_t> bytes =
+		    image.bytes_at(listing.address() + position, parse_patch_bytes(patch->verify).size());
+		if (const auto problem = patch_problem(*patch, bytes.data(), listing, position)) {
+			return failed("at " + format_like(entry.value, computed.value) + ": " + *problem);
+		}
+	} catch (const std::exception &error) {
+		return failed(error.what());
+	}
+	return computed;
+}
+
+std::vector<Outcome> evaluate_offsets(const GamedataFile &gamedata, const std::vector<Recipe> &recipes,
                                       const std::set<Platform> &platforms, const BinaryLookup &find_binary) {
-	Listings listings;
+	const std::vector<SignatureEntry> signatures = tf2_signature_entries(gamedata);
+	ElfStepReader reader(find_binary);
 	std::vector<Outcome> outcomes;
-	for (const auto &selected : select_entries(entries, recipes, platforms)) {
-		outcomes.push_back(evaluate_entry(selected, find_binary, listings));
+	for (const auto &selected : select_entries(gamedata.entries(), recipes, platforms)) {
+		const OffsetEntry &entry = *selected.entry;
+		outcomes.push_back(evaluate_value(&entry, entry.section(), selected.platform, *selected.steps, reader,
+		                                  signature_symbol_of(signatures, entry, selected.platform)));
 	}
 	return outcomes;
 }
 
-std::vector<std::string> recipes_without_offset(const std::vector<OffsetEntry> &entries,
-                                                const std::vector<Recipe> &recipes) {
-	std::vector<std::string> names;
+std::vector<RecipeWithoutEntry> recipes_without_entry(const GamedataFile &gamedata, const std::vector<Recipe> &recipes,
+                                                      const std::set<Platform> &platforms) {
+	std::vector<RecipeWithoutEntry> without;
 	for (const auto &recipe : recipes) {
-		const bool has_entry = std::any_of(entries.begin(), entries.end(), [&](const OffsetEntry &entry) {
+		bool computes_value = false;
+		bool computes_signature = false;
+		for (const auto &[platform, on_platform] : recipe.platforms) {
+			const bool is_asked_for = platforms.count(platform) != 0;
+			computes_value = computes_value || (is_asked_for && !on_platform.readings.empty());
+			computes_signature = computes_signature || (is_asked_for && on_platform.signature.has_value());
+		}
+		const auto &entries = gamedata.entries();
+		const bool has_value = std::any_of(entries.begin(), entries.end(), [&](const OffsetEntry &entry) {
 			return entry.name == recipe.name && recipe.applies_to_game(entry.game);
 		});
-		if (!has_entry) {
-			names.push_back(recipe.name);
+		const auto &keys = gamedata.signature_keys();
+		const bool has_signature = std::any_of(keys.begin(), keys.end(), [&](const SignatureKey &key) {
+			return key.name == recipe.name && recipe.applies_to_game(key.game);
+		});
+		if (computes_value && !has_value) {
+			without.push_back({recipe.name, RecipeWithoutEntry::Lacks::Value});
+		} else if (computes_signature && !has_signature) {
+			without.push_back({recipe.name, RecipeWithoutEntry::Lacks::Signature});
 		}
 	}
-	return names;
+	return without;
 }
 
 } // namespace gamedata_recipes

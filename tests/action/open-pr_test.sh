@@ -9,6 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 readonly PR_BRANCH=gamedata-recipes/update
 readonly PR_URL=https://github.com/owner/repo/pull/1
+readonly BUILD="depot 232256 manifest 123, depot 232255 manifest 456"
 
 # $work/origin.git with g/a.txt, g/b.txt (each with its recipes) and
 # other.txt on main, cloned to $work/repo, and the stub gh in $work/bin. The
@@ -88,7 +89,7 @@ open_pr() {
 	status=0
 	output="$(cd "$work/repo" && PATH="$work/bin:$PATH" GH_TOKEN=token GITHUB_REF=refs/heads/main \
 		GITHUB_REF_NAME=main GITHUB_OUTPUT="$work/outputs" \
-		"$ACTION_DIR/open-pr.sh" "$PR_BRANCH" 123 "$work/report.md" "$work/checked-files" 2>&1)" || status=$?
+		"$ACTION_DIR/open-pr.sh" "$PR_BRANCH" "$BUILD" "$work/report.md" "$work/checked-files" 2>&1)" || status=$?
 }
 
 # The files the pull request branch on origin changes against main.
@@ -124,7 +125,8 @@ updates_the_open_pull_request() {
 	write_value g/a.txt 2
 	open_pr g/a.txt
 	check_eq "$status" 0 "exit code"
-	check_contains "$(<"$work/gh/calls")" "pr edit $PR_URL --title Update gamedata for TF2 depot manifest 123" "gh pr edit"
+	check_contains "$(<"$work/gh/calls")" "pr edit $PR_URL --title Update gamedata for TF2 $BUILD" "gh pr edit"
+	check_eq "$(git -C "$work/origin.git" log -1 --format=%s "$PR_BRANCH")" "Update gamedata for TF2 $BUILD" "commit subject"
 	check_eq "$(grep -c '^pr create' "$work/gh/calls")" 1 "pull requests created"
 	check_contains "$(git -C "$work/origin.git" show "$PR_BRANCH:g/a.txt")" "// new value 2" "the branch's new value"
 }
@@ -137,6 +139,7 @@ closes_the_open_pull_request_without_changes() {
 	open_pr g/a.txt g/b.txt
 	check_eq "$status" 0 "exit code"
 	check_contains "$(<"$work/gh/calls")" "pr close $PR_URL --delete-branch" "gh pr close"
+	check_contains "$(<"$work/gh/calls")" "main already holds the values of TF2 $BUILD," "close comment"
 	check_contains "$(<"$work/outputs")" "changed=false" "changed output"
 	check_lacks "$(<"$work/outputs")" "pull-request=" "pull-request output"
 }

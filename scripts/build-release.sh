@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Copyright 2026 ETF2L Contributors, davenonymous
 #
-# Builds gamedata-check the way it is released, statically linked and
-# stripped, in build-release/ of the project, runs the tests of that build,
-# checks that gamedata-check is static and that the notices of the
-# third-party code built into it are there, and packs both, gamedata-check
-# and THIRD-PARTY-NOTICES.txt, into
+# Builds gamedata-check and gamedata-windows the way they are released,
+# statically linked and stripped, in build-release/ of the project, runs the
+# tests of that build, checks that both are static and that the notices of
+# the third-party code built into them are there, and packs the two tools
+# and THIRD-PARTY-NOTICES.txt into
 # <out-dir>/gamedata-check-<version>-linux-x86_64.tar.gz. release.yml and
 # ci.yml both build with it.
 #
@@ -32,14 +32,17 @@ build="$root/build-release"
 	ctest --test-dir "$build" --output-on-failure
 } >&2 || die "the build or its tests failed"
 
-if ldd "$build/gamedata-check" >/dev/null 2>&1; then
-	die "gamedata-check is not statically linked"
-fi
+for tool in gamedata-check gamedata-windows; do
+	[[ -x "$build/$tool" ]] || die "$tool was not built"
+	if ldd "$build/$tool" >/dev/null 2>&1; then
+		die "$tool is not statically linked"
+	fi
+done
 [[ -s "$build/THIRD-PARTY-NOTICES.txt" ]] || die "THIRD-PARTY-NOTICES.txt is missing or empty"
 version="$(<"$build/VERSION")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the project version is not X.Y.Z: \"$version\""
 
 mkdir -p "$out_dir"
 tar -czf "$out_dir/gamedata-check-$version-linux-x86_64.tar.gz" -C "$build" \
-	--sort=name --owner=0 --group=0 --numeric-owner gamedata-check THIRD-PARTY-NOTICES.txt
+	--sort=name --owner=0 --group=0 --numeric-owner gamedata-check gamedata-windows THIRD-PARTY-NOTICES.txt
 echo "$version"

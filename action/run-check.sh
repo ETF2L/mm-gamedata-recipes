@@ -4,10 +4,11 @@
 # Checks the gamedata files of the git checkout the current directory is in
 # (from anywhere inside it), and gives the action's verdict on the result.
 #
-#   run-check.sh run <update|check> <gamedata-check> <server-dir> <manifest> <report> <checked-files>
+#   run-check.sh run <update|check> <gamedata-check> <server-dir> <build> <report> <checked-files>
 #
 # Runs gamedata-check on the gamedata file next to every tracked
-# <name>.recipes.toml, writes a Markdown report (appended to the job summary
+# <name>.recipes.toml, writes a Markdown report that names the server build
+# the values come from by <build> (fetch-server.sh's step output "build") (appended to the job summary
 # in GitHub Actions), and lists the gamedata files it checked in
 # <checked-files>, relative to the repository's root, each followed by a NUL
 # byte, for open-pr.sh to commit from. update writes the computed values into
@@ -16,10 +17,12 @@
 # repository's root, without a leading ./ (a * also matches /); only
 # matching files are checked. The result (ok, differs or failed) is printed
 # on stdout and set as the step output "result", the absolute path of
-# <checked-files> as "checked-files". All four binaries must be in
-# <server-dir>: a value skipped for want of one counts as failed. In update
-# mode the result is differs only when a key without a platform differs:
-# it holds the value of every platform and is never written.
+# <checked-files> as "checked-files". All eight binaries must be in
+# <server-dir>: a value skipped for want of one counts as failed. A value
+# that differs or is missing gives the result differs in check mode; in
+# update mode it is written, and the result is differs only when a key
+# without a platform differs: it holds the value of every platform and is
+# never written.
 #
 #   run-check.sh verdict <update|check> <result>
 #
@@ -28,7 +31,7 @@ set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-readonly USAGE="usage: run-check.sh run <update|check> <gamedata-check> <server-dir> <manifest> <report> <checked-files>
+readonly USAGE="usage: run-check.sh run <update|check> <gamedata-check> <server-dir> <build> <report> <checked-files>
        | verdict <update|check> <result>"
 
 matches_patterns() {
@@ -47,8 +50,9 @@ count_status() {
 }
 
 run_check() {
-	local mode="$1" tool="$2" server_dir="$3" manifest="$4" report="$5" checked_files="$6"
+	local mode="$1" tool="$2" server_dir="$3" build="$4" report="$5" checked_files="$6"
 	require_mode "$mode"
+	[[ -n "$build" ]] || die "no build to name the values by"
 	local write_flag=()
 	[[ "$mode" == update ]] && write_flag=(--write)
 	[[ -x "$tool" ]] || die "gamedata-check is not at $tool"
@@ -87,7 +91,8 @@ run_check() {
 
 		notable="$(grep -v '^ok ' <<<"$output" || true)"
 		counts="$(count_status failed "$output") failed, $(count_status skipped "$output") skipped"
-		counts+=", $(count_status differs "$output") differ, $(count_status written "$output") written"
+		counts+=", $(count_status differs "$output") differ, $(count_status missing "$output") missing"
+		counts+=", $(count_status written "$output") written"
 		counts+=", $(count_status ok "$output") ok"
 		section="### \`$gamedata\`: $counts"$'\n'
 		[[ -n "$notable" ]] && section+=$'\n```\n'"$notable"$'\n```\n'
@@ -108,7 +113,7 @@ run_check() {
 	{
 		echo "## Gamedata recipes"
 		echo
-		echo "Computed from the public TF2 dedicated server, depot 232256 manifest \`$manifest\`."
+		echo "Computed from the public TF2 dedicated server, $build."
 		echo
 		if [[ "$result" == failed ]]; then
 			echo "> [!WARNING]"

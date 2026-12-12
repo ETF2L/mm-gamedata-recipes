@@ -23,8 +23,11 @@ inputs:
 
 outputs:
   manifest:
-    description: The manifest ID of depot 232256 the values were computed from.
+    description: The manifest ID of depot 232256 (TF2 Linux server) the values were computed from.
     value: ${{ steps.manifest.outputs.manifest }}
+  windows-manifest:
+    description: The manifest ID of depot 232255 (TF2 Windows server) the Windows values were computed from.
+    value: ${{ steps.manifest.outputs.windows-manifest }}
   result:
     description: "ok, differs or failed (the state before writing in update mode: written values count as ok there, so differs means a key without a platform differs, which is never written)."
     value: ${{ steps.check.outputs.result }}
@@ -98,7 +101,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.server }}
-        key: gamedata-recipes-tf2-232256-${{ steps.manifest.outputs.manifest }}-${{ steps.cache-keys.outputs.binaries }}-${{ runner.os }}-${{ runner.arch }}
+        key: gamedata-recipes-tf2-232256-${{ steps.manifest.outputs.manifest }}-232255-${{ steps.manifest.outputs.windows-manifest }}-${{ steps.cache-keys.outputs.binaries }}-${{ runner.os }}-${{ runner.arch }}
 
     - name: Download the server binaries
       if: steps.server-cache.outputs.cache-hit != 'true'
@@ -107,7 +110,8 @@ runs:
         DD_DIR: ${{ steps.paths.outputs.depotdownloader }}
         SERVER_DIR: ${{ steps.paths.outputs.server }}
         MANIFEST: ${{ steps.manifest.outputs.manifest }}
-      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" download "$DD_DIR" "$SERVER_DIR" "$MANIFEST"'
+        WINDOWS_MANIFEST: ${{ steps.manifest.outputs.windows-manifest }}
+      run: '"$GITHUB_ACTION_PATH/action/fetch-server.sh" download "$DD_DIR" "$SERVER_DIR" "$MANIFEST" "$WINDOWS_MANIFEST"'
 
     - name: Save the server binaries
       if: steps.server-cache.outputs.cache-hit != 'true'
@@ -130,11 +134,11 @@ runs:
         MODE: ${{ inputs.mode }}
         TOOL: ${{ steps.tool.outputs.path }}
         SERVER_DIR: ${{ steps.paths.outputs.server }}
-        MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        BUILD: ${{ steps.manifest.outputs.build }}
         REPORT: ${{ steps.paths.outputs.report }}
         CHECKED_FILES: ${{ steps.paths.outputs.checked-files }}
       run: |
-        "$GITHUB_ACTION_PATH/action/run-check.sh" run "$MODE" "$TOOL" "$SERVER_DIR" "$MANIFEST" "$REPORT" \
+        "$GITHUB_ACTION_PATH/action/run-check.sh" run "$MODE" "$TOOL" "$SERVER_DIR" "$BUILD" "$REPORT" \
           "$CHECKED_FILES"
 
     - name: Open or update the pull request
@@ -144,10 +148,10 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.token }}
         PR_BRANCH: ${{ inputs.pr-branch }}
-        MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        BUILD: ${{ steps.manifest.outputs.build }}
         REPORT: ${{ steps.paths.outputs.report }}
         CHECKED_FILES: ${{ steps.check.outputs.checked-files }}
-      run: '"$GITHUB_ACTION_PATH/action/open-pr.sh" "$PR_BRANCH" "$MANIFEST" "$REPORT" "$CHECKED_FILES"'
+      run: '"$GITHUB_ACTION_PATH/action/open-pr.sh" "$PR_BRANCH" "$BUILD" "$REPORT" "$CHECKED_FILES"'
 
     - name: Verdict
       shell: bash

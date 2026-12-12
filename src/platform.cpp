@@ -5,15 +5,24 @@
 namespace gamedata_recipes {
 
 const char *platform_key(Platform platform) {
-	return platform == Platform::Linux ? "linux" : "linux64";
+	switch (platform) {
+	case Platform::Linux:
+		return "linux";
+	case Platform::Linux64:
+		return "linux64";
+	case Platform::Windows:
+		return "windows";
+	case Platform::Windows64:
+		return "windows64";
+	}
+	return "";
 }
 
 std::optional<Platform> parse_platform(std::string_view key) {
-	if (key == "linux") {
-		return Platform::Linux;
-	}
-	if (key == "linux64") {
-		return Platform::Linux64;
+	for (const Platform platform : {Platform::Linux, Platform::Linux64, Platform::Windows, Platform::Windows64}) {
+		if (key == platform_key(platform)) {
+			return platform;
+		}
 	}
 	return std::nullopt;
 }

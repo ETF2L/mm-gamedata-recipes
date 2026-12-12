@@ -223,7 +223,8 @@ Address entries appear in the report as `Addresses/<name>`.
 
 For `"operand"`, the captured number must appear exactly once among the instruction's displacement and immediates.
 An instruction such as `mov dword ptr [eax+0x8], 0x8` holds `0x8` twice, and the recipe fails. Relative jump and call
-targets do not count as immediates.
+targets do not count as immediates. A 64-bit operand relative to the instruction (`[rip+...]`) counts as the address
+it leads to, as the listing shows it: capturing that address yields the position of its displacement.
 
 Immediates are compared as the instruction encodes them: a sign-extended immediate printed as `0xfffffff8` is encoded
 as -8 and does not match the captured `0xfffffff8`. Use `"position"` with `add` for such an instruction.
@@ -247,8 +248,9 @@ The full SourceTV Manager example is in
 ## How the signature's function is found
 
 Patch and address recipes must read the function their signature points to. The tools look the signature up by its
-name in the `"Signatures"` section of the same game section first, then in `"#default"`, and take the value for the
-same platform. That value must start with `@`; the rest is the symbol the recipe's `function` must equal.
+name as a TF2 server reads the file: the value for the same platform of the entry read last, among all game sections
+the server reads (see [gamedata-check](gamedata-check.md#checking-a-gamedata-file)). That value must start with `@`;
+the rest is the symbol the recipe's `function` must equal.
 
 When it does not fit, the value fails with one of these messages:
 

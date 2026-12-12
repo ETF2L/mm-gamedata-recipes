@@ -1,0 +1,257 @@
+# gamedata-windows
+
+`gamedata-windows` is the workbench for writing the [Windows tables of recipes](windows-recipes.md). Windows
+binaries carry no function names, so the tool takes the Linux binaries of the same build as its guide: it pairs
+Linux functions with their Windows counterparts, tells you how sure it is, prints the Windows listing that patterns
+match, and proposes the recipes it can prove by itself.
+
+It only looks. [`gamedata-check`](gamedata-check.md) evaluates the recipes: it checks the Windows values of a
+gamedata file and writes them, as it does the Linux ones.
+
+Releases ship it in the same archive as `gamedata-check`, statically linked, see
+[Installing](gamedata-check.md#installing).
+
+For a step-by-step procedure that an AI model or a newcomer can follow, see the skill in
+[`skills/windows-gamedata/`](../skills/windows-gamedata/SKILL.md).
+
+**On this page**
+
+- [Usage](#usage)
+- [The server directory](#the-server-directory)
+- [propose: the recipes a file still lacks](#propose-the-recipes-a-file-still-lacks)
+- [find: the Windows counterpart of a Linux function](#find-the-windows-counterpart-of-a-linux-function)
+- [vtable: indices on both systems](#vtable-indices-on-both-systems)
+- [disassemble: annotated listings](#disassemble-annotated-listings)
+- [signature and scan](#signature-and-scan)
+- [symbols, strings and xrefs](#symbols-strings-and-xrefs)
+- [Exit codes](#exit-codes)
+- [How counterparts are found](#how-counterparts-are-found)
+- [Limits](#limits)
+
+## Usage
+
+```
+gamedata-windows propose <server-dir> <path/name.txt>
+gamedata-windows find <server-dir> <library> <windows|windows64> <linux-symbol>
+gamedata-windows vtable <server-dir> <library> <windows|windows64> <class> [<regex>]
+gamedata-windows disassemble <server-dir> <library> <platform> <function> [<first-offset> [<last-offset>]]
+gamedata-windows signature <server-dir> <library> <windows|windows64> <address>
+gamedata-windows scan <server-dir> <library> <windows|windows64> <signature>
+gamedata-windows symbols <server-dir> <library> <linux|linux64> <regex>
+gamedata-windows strings <server-dir> <library> <platform> <regex>
+gamedata-windows xrefs <server-dir> <library> <platform> <function>
+```
+
+| Argument | Values |
+|---|---|
+| `<library>` | `engine` or `server` |
+| `<platform>` | `linux`, `linux64`, `windows` or `windows64` |
+| `<function>` | Linux: a mangled symbol, or an address in hex. Windows: an address in hex (`10398640`, `0x10398640`, `sub_10398640`) or a signature that matches once (`'\x55\x8B\xEC...'`) |
+| `<regex>` | an ECMAScript regular expression |
+
+`windows` is always compared with `linux`, `windows64` with `linux64`. Put signatures and regular expressions in
+single quotes so that the shell keeps the backslashes.
+
+The tool is built with `gamedata-check`, see [Contributing](../CONTRIBUTING.md#building).
+
+## The server directory
+
+`<server-dir>` is laid out like a dedicated server. Next to the four Linux binaries of
+[gamedata-check](gamedata-check.md#the-server-directory), the tool reads the Windows ones:
+
+| Library | Platform | Path |
+|---|---|---|
+| `engine` | `windows` | `<server-dir>/bin/engine.dll` |
+| `engine` | `windows64` | `<server-dir>/bin/x64/engine.dll` |
+| `server` | `windows` | `<server-dir>/tf/bin/server.dll` |
+| `server` | `windows64` | `<server-dir>/tf/bin/x64/server.dll` |
+
+**Both systems must be of the same build.** `scripts/fetch-binaries.sh <server-dir>` downloads all eight binaries of
+the current build of the TF2 dedicated server (depots 232256 and 232255 of app 232250), anonymously, with
+DepotDownloader, which it installs when needed, and checks that each is an ELF or PE file. It also downloads the
+build's `tf/steam.inf`, whose `PatchVersion` names the build. It needs bash, curl and unzip. With the manifests of an
+older build and a Steam account it downloads that build (without `tf/steam.inf`), see
+[Testing against older builds](windows-recipes.md#testing-against-older-builds). The download is the one the
+[GitHub Action](github-action.md) runs.
+
+Reading a pair of binaries takes a few seconds; every command does it anew.
+
+## propose: the recipes a file still lacks
+
+```
+$ gamedata-windows propose ~/tf2-server etf2l-pause.games.txt
+# The signature of the entry's Linux symbol's counterpart.
+["CBasePlayer::ProcessUsercmds"]
+library   = "server"
+windows   = {}
+windows64 = {}
+
+# Signatures/SV_ForceSend, windows: no recipe. nothing points to a Windows counterpart of _Z12SV_ForceSendv (it may be inlined; name the function by a "text" only it refers to)
+
+# 7 recipes proposed, 4 values without a recipe left to work out.
+```
+
+The output is recipe text: paste it into `<name>.recipes.toml` (or redirect it there for a file without recipes),
+then let `gamedata-check --write` compute and write the values. For every Windows value of the file that no recipe
+computes yet, on each platform, it prints one of two things:
+
+| Output | Meaning |
+|---|---|
+| A recipe table | The tool can prove the value by itself. Paste the table |
+| A comment `# <name>, <platform>: no recipe. <why>` | It cannot. The comment says what stands in the way; write the recipe yourself |
+
+What it can prove:
+
+- **A signature** of an entry with a Linux `@symbol`, when the evidence for that symbol's Windows counterpart is
+  strong and the function has a unique signature: a table with empty Windows tables. The Linux symbol and the Windows
+  signature must be looked up in one library; a Windows table names its `library` when it is not the table's.
+- **A vtable index**: an offset named `Class::Method`, or only `Method`, whose Linux value in the file is the index
+  of a function of that name in the Linux vtable of the class or of one it inherits from (for a bare `Method`: of
+  every class that has one there, which must agree on the Windows index). The table is a complete
+  [vtable recipe](recipes.md#vtable-recipes), which checks the Linux value as well.
+
+Member offsets and the places of patches and addresses always need a recipe with a pattern from you.
+
+When a name has a recipe already, `propose` writes the new recipe as another table of it: write every table of the
+name as `[["<name>"]]`, see [Several recipes for one value](recipes.md#several-recipes-for-one-value). A new recipe
+gets a `games` line when the entry is not in the `"tf"` section and the name has no recipe yet. Every table `propose`
+writes computes, in `gamedata-check`, the value it was proven for. In a file without `linux64` values, the `linux` symbol or index is the reference for
+`windows64` as well.
+
+## find: the Windows counterpart of a Linux function
+
+```
+$ gamedata-windows find ~/tf2-server engine windows _ZN11CBaseClient13GetNetChannelEv
+linux      _ZN11CBaseClient13GetNetChannelEv
+           CBaseClient::GetNetChannel()
+           at 0x3c2d0, 14 bytes
+candidate  sub_10083270  strong
+           at 0x10083270, 7 bytes
+           - vtable of CBaseClient at +4: Linux index 19, Windows index 18
+           - vtable of CGameClient at +4: Linux index 19, Windows index 18
+           signature  \x8B\x81\xC0\x00\x00\x00\xC3  (unique)
+result     strong: sub_10083270 is the Windows function
+```
+
+Up to five candidates, best first, each with its evidence and its signature. The `result` line is `strong` (take
+it), `weak` (compare the candidates with the Linux function first) or `none`.
+
+## vtable: indices on both systems
+
+```
+$ gamedata-windows vtable ~/tf2-server server windows CTFPlayer 'GiveNamedItem'
+vtable     CTFPlayer, primary (Linux at +0, Windows at +0)
+slots      Linux 497, Windows 490
+translation  reliable: it accounts for every Windows slot
+linux  windows  windows function  linux function
+414    413      sub_102e4370      CBasePlayer::GiveNamedItem(char const*, int)  [_ZN11CBasePlayer13GiveNamedItemEPKci]
+494    487      sub_104f6270      CTFPlayer::GiveNamedItem(char const*, int, CEconItemView const*, bool)  [_ZN9CTFPlayer13GiveNamedItemEPKciPK13CEconItemViewb]
+```
+
+Every vtable of the class, the primary one first, with the Linux index, the Windows index and the Windows function
+of each slot. The optional regular expression keeps only the rows it matches, ignoring case.
+
+The Linux vtables of a class pair with its Windows vtables rank by rank: the primary one with the Windows vtable at
+offset 0, the n-th one with the Windows vtable at the n-th offset. `no Windows vtable` means Windows has none at that
+rank.
+
+The Windows index is computed from the Linux vtable by the rules by which the two compilers differ: one destructor
+slot where Linux has two, overloads grouped and reversed, and no slot in the primary vtable for a function that
+overrides one of a second base class. `translation reliable` means the result has exactly as many slots as the
+Windows vtable. When it does not, take no index from it without confirming the function with `find`. The command is
+reliable (exit code 0) only when every vtable it prints is: the same rule decides which indices `gamedata-check`
+computes and which vtables pair functions for `find`.
+
+## disassemble: annotated listings
+
+```
+$ gamedata-windows disassemble ~/tf2-server server windows sub_103c2540 1a1 1ad
+; sub_103c2540 at 0x103c2540, 490 bytes
+; is CEconItemSystem::ReloadWhitelist()
+; address  +offset  bytes  instruction  ; what it refers to
+103c26e1  +1a1   50                       push eax
+103c26e2  +1a2   68 50 9C 82 10           push " -> %s '%s'\n"
+103c26e7  +1a7   FF 15 EC 52 74 10        call [Msg]
+103c26ed  +1ad   83 C4 0C                 add esp, 0xc
+```
+
+The listing of one function of either system: address, offset from the function's start, bytes, the instruction as
+in [Disassembly and patterns](patterns.md#the-listing-format), and a note on what it refers to. A Windows listing
+shows the landmarks in the instruction itself, since nothing there has a name of its own: imported functions
+(`call [Msg]`), the text of strings (`push "item_whitelist"`), the Linux symbol of a called function the tool has
+paired (with its readable name as the note), the class of a vtable (`vtable:CTFPlayer`), and `sub_<address>` for
+any other function. This is the text the patterns of [Windows recipes](windows-recipes.md) match.
+
+The two optional offsets, in hex, limit the listing to the instructions between them. For a Linux function, the
+part GCC moved into `<symbol>.cold` follows the function when no offsets are given.
+
+The patterns of Linux recipes match the listing of
+[`gamedata-check --disassemble`](gamedata-check.md#printing-a-functions-disassembly), which has no notes.
+
+## signature and scan
+
+```
+$ gamedata-windows signature ~/tf2-server server windows sub_104f5200
+function   sub_104f5200 at 0x104f5200, 491 bytes
+signature  \x55\x8B\xEC\x83\xEC\x10\x53\x56\x8B\xF1\x8B\x0D
+length     12 bytes, 12 of them fixed
+result     unique: it matches only here
+```
+
+`signature` makes the shortest signature of whole instructions from the address on that matches nowhere else in the
+binary and has at least eight fixed bytes when the function has that many. Relocated addresses, four-byte call and
+jump distances and, on 64-bit, displacements relative to the instruction become `\x2A`. The address may lie inside a
+function. When the code from there to the end of the function is in the binary several times, there is no unique
+signature and the result says so.
+
+`scan` counts where a signature matches, the way SourceMod reads it (`\xHH` is a byte, `\x2A` any byte), and names
+each place.
+
+## symbols, strings and xrefs
+
+| Command | Prints |
+|---|---|
+| `symbols <server-dir> <library> <linux\|linux64> <regex>` | The function symbols of a Linux binary whose mangled or readable name matches |
+| `strings <server-dir> <library> <platform> <regex>` | The texts in the binary that match, each with the functions that refer to it |
+| `xrefs <server-dir> <library> <platform> <function>` | The functions that call the function, jump to it or take its address, and the vtables it is in |
+
+Each prints at most 40 matches.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | `propose`: every value has or gets a recipe. `find`: a strong result. `signature`, `scan`: unique. `vtable`: reliable. The other commands: something was found |
+| 1 | `propose`: values without a recipe are left to work out. `find`: weak or none. `signature`, `scan`: not unique. `vtable`: not reliable. The other commands: nothing was found |
+| 2 | A file could not be read or parsed, or the command line is wrong |
+
+Errors are printed on standard error, prefixed with `gamedata-windows:`. See
+[Troubleshooting](troubleshooting.md#gamedata-windows).
+
+## How counterparts are found
+
+Three kinds of evidence, in this order of weight:
+
+1. **Vtables.** Windows binaries name the class of every vtable (run-time type information), Linux binaries name
+   vtables and the functions in them. A Linux slot translates to a Windows slot; when the translation accounts for
+   every slot of the Windows vtable, each pair of slots is a pair of functions.
+2. **Texts.** A string that exactly one function refers to in each binary pairs the two, when the rest of their
+   texts mostly agrees.
+3. **Calls.** A Linux and a Windows function whose callers and callees are mostly pairs already known are a pair
+   themselves. This is repeated a few times, each round building on the last.
+
+A candidate is `strong` when a vtable pairs it, when texts do without another candidate competing, or when at
+least four known callers and callees agree, they are at least 70% alike and the next candidate is at most half as
+good. Everything else is `weak`.
+
+## Limits
+
+- Team Fortress 2 only, like the rest of the project.
+- A function that MSVC inlined into its callers has no counterpart; `find` then finds nothing or only weak
+  candidates.
+- Functions the linker folded into one share their address: what is found for one holds for all of them, and a
+  folded Linux function may pair with several Windows functions.
+- The vtable of a second or later base class is translated without knowing that base's own ancestry; `vtable` says
+  when the result does not fit.
+- The tool computes nothing into a gamedata file: values come from recipes, which `gamedata-check` evaluates.
+- Everything needs the Linux binaries of the same build next to the Windows ones.

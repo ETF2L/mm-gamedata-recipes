@@ -36,6 +36,14 @@ struct RelocationTarget {
 	std::string undefined_symbol;
 };
 
+// What the loader fills the distance of a call or jump with, in code built
+// without -fPIC: the symbol the relocation names, and the address the
+// branch then reaches; none when the symbol is imported.
+struct BranchRelocation {
+	std::string symbol;
+	std::optional<std::uint64_t> address;
+};
+
 template <typename Traits> class ElfLoader;
 
 class ElfImage {
@@ -67,9 +75,28 @@ public:
 	// is not backed by file contents of a loaded segment.
 	std::vector<std::uint8_t> bytes_at(std::uint64_t address, std::uint64_t size) const;
 
-	// The symbol a pc-relative relocation at that address names: the target
-	// of a call whose displacement starts there, in code built without -fPIC.
-	const std::string *branch_target_at(std::uint64_t address) const;
+	// The bytes of [address, address + size) where they stand in the image, or
+	// nullptr when the range is not backed by file contents of one loaded
+	// segment. The pointer lives as long as the image.
+	const std::uint8_t *data_at(std::uint64_t address, std::uint64_t size) const;
+
+	// The file contents of a loaded segment, by address.
+	struct LoadedRange {
+		std::uint64_t address;
+		std::uint64_t size;
+		bool executable;
+		bool writable;
+	};
+	std::vector<LoadedRange> loaded_ranges() const;
+
+	// Every defined symbol, by name (aliases and symbols of one name at
+	// several addresses included).
+	const std::multimap<std::string, Symbol> &symbols() const { return symbols_by_name_; }
+
+	// The pc-relative relocation of the four bytes at that address: the
+	// target of a call or jump whose distance starts there, in code built
+	// without -fPIC; nullptr when none fills them.
+	const BranchRelocation *branch_target_at(std::uint64_t address) const;
 
 	// The relocation that fills the pointer at that address, if there is one.
 	const RelocationTarget *relocation_at(std::uint64_t address) const;
@@ -80,6 +107,8 @@ private:
 		std::uint64_t address;
 		std::uint64_t file_offset;
 		std::uint64_t file_size;
+		bool executable = false;
+		bool writable = false;
 	};
 
 	bool is_64bit_ = false;
@@ -88,7 +117,7 @@ private:
 	std::multimap<std::string, Symbol> symbols_by_name_;
 	std::multimap<std::uint64_t, std::string> names_by_address_;
 	std::map<std::uint64_t, RelocationTarget> relocations_;
-	std::map<std::uint64_t, std::string> branch_targets_;
+	std::map<std::uint64_t, BranchRelocation> branch_targets_;
 
 	// Fills an image from its bytes (elf.cpp), checking every table it reads.
 	template <typename Traits> friend class ElfLoader;

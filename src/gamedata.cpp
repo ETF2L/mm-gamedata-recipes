@@ -243,7 +243,7 @@ public:
 		} else if (path.size() == 4 && section == "Keys") {
 			add_single_value(Section::Keys, {game, name, key.text, value.text, KeyFields{}}, value);
 		} else if (path.size() == 4 && section == "Signatures") {
-			signatures_.push_back({game, name, key.text, value.text});
+			signatures_.push_back({game, name, key.text, value.text, 0, value.begin});
 		} else if (path.size() == 4 && section == "MemPatches") {
 			set_patch_key(patch_entry(game, name).shared, key.text, value);
 		} else if (path.size() == 5 && section == "MemPatches") {
@@ -271,9 +271,8 @@ public:
 					continue;
 				}
 				const std::string signature = keys.signature.empty() ? patch.shared.signature : keys.signature;
-				PatchFields fields{signature_symbol(patch.game, signature, platform),
-				                   keys.verify.empty() ? patch.shared.verify : keys.verify,
-				                   keys.patch.empty() ? patch.shared.patch : keys.patch};
+				PatchFields fields{keys.verify.empty() ? patch.shared.verify : keys.verify,
+				                   keys.patch.empty() ? patch.shared.patch : keys.patch, signature};
 				result.push_back({{patch.game, patch.name, platform, keys.offset->text, std::move(fields)},
 				                  keys.offset->begin,
 				                  keys.offset->end});
@@ -282,15 +281,13 @@ public:
 		return result;
 	}
 
-private:
-	struct SignatureValue {
-		std::string game, name, platform, value;
-	};
+	const std::vector<SignatureKey> &signature_keys() const { return signatures_; }
 
+private:
 	std::vector<LocatedEntry> single_values_; // of Offsets and Keys, whose entry is its value
 	std::vector<PatchEntry> patches_;
 	std::vector<AddressEntry> addresses_;
-	std::vector<SignatureValue> signatures_;
+	std::vector<SignatureKey> signatures_;
 	std::vector<std::pair<Section, std::size_t>> order_; // (section, index in its list)
 
 	void add_single_value(Section section, OffsetEntry entry, const Token &value) {
@@ -330,7 +327,7 @@ private:
 				written.push_back({read->key, read->value.text});
 			}
 			const ValueAt &first = reads.front()->value;
-			AddressFields fields{signature, signature_symbol(address.game, signature, platform), std::move(written)};
+			AddressFields fields{signature, std::move(written)};
 			result.push_back({{address.game, address.name, platform, first.text, std::move(fields)}, first.begin, first.end});
 		}
 	}
@@ -354,19 +351,6 @@ private:
 		}
 		patch.platforms.push_back({platform, {}});
 		return patch.platforms.back().second;
-	}
-
-	// The game's own signature first, then one of "#default".
-	std::string signature_symbol(const std::string &game, const std::string &signature,
-	                             const std::string &platform) const {
-		for (const std::string &in_game : {game, std::string("#default")}) {
-			for (const auto &entry : signatures_) {
-				if (entry.game == in_game && entry.name == signature && entry.platform == platform) {
-					return entry.value.rfind('@', 0) == 0 ? entry.value.substr(1) : std::string();
-				}
-			}
-		}
-		return {};
 	}
 };
 
@@ -411,11 +395,28 @@ GamedataFile GamedataFile::parse(std::string text) {
 	OffsetCollector collector;
 	std::vector<std::string> path;
 	std::vector<unsigned> opened_on_line; // of each section of the path
+	std::vector<EntryBlock> blocks;
+	std::vector<GameSection> game_sections;
+	// Where each game section starts in the text, and of each signature key
+	// the section it stands in: entries are told their section afterwards.
+	std::vector<std::size_t> section_starts;
+	std::vector<std::size_t> signature_sections;
+	// Whether the section at path is an entry of a keyed section, the last
+	// of blocks.
+	const auto in_entry_block = [&] {
+		return path.size() == 4 && path[0] == "Games" && (path[2] == "Offsets" || path[2] == "Signatures");
+	};
 
 	for (Token token = tokenizer.next(); token.kind != Token::Kind::End; token = tokenizer.next()) {
 		if (token.kind == Token::Kind::CloseBrace) {
 			if (path.empty()) {
 				tokenizer.fail("'}' without an open section", token.line);
+			}
+			if (in_entry_block()) {
+				blocks.back().close = token.begin;
+			}
+			if (path.size() == 3 && path[0] == "Games" && path[2] == "#supported") {
+				game_sections.back().supported.back().end = token.begin;
 			}
 			path.pop_back();
 			opened_on_line.pop_back();
@@ -429,12 +430,32 @@ GamedataFile GamedataFile::parse(std::string text) {
 			path.push_back(token.text);
 			opened_on_line.push_back(token.line);
 			collector.section_opened(path);
+			if (path.size() == 2 && path[0] == "Games") {
+				game_sections.push_back({path[1], {}});
+				section_starts.push_back(after.begin);
+			}
+			if (path.size() == 3 && path[0] == "Games" && path[2] == "#supported") {
+				game_sections.back().supported.push_back({});
+			}
+			if (in_entry_block()) {
+				blocks.push_back({path[2] == "Offsets" ? KeyedSection::Offsets : KeyedSection::Signatures,
+				                  game_sections.size() - 1, path[3], {}, 0});
+			}
 			continue;
 		}
 		if (after.kind != Token::Kind::String) {
 			tokenizer.fail("key \"" + token.text + "\" without a value or section", token.line);
 		}
 		collector.key_value(path, token, after);
+		if (path.size() == 3 && path[0] == "Games" && path[2] == "#supported") {
+			game_sections.back().supported.back().keys.push_back({token.text, after.text});
+		}
+		if (path.size() == 4 && path[0] == "Games" && path[2] == "Signatures") {
+			signature_sections.push_back(game_sections.size() - 1);
+		}
+		if (in_entry_block()) {
+			blocks.back().keys.push_back({token.text, token.begin, {after.begin, after.end}});
+		}
 	}
 	if (!path.empty()) {
 		tokenizer.fail("section \"" + path.back() + "\" is not closed", opened_on_line.back());
@@ -442,10 +463,69 @@ GamedataFile GamedataFile::parse(std::string text) {
 	std::vector<OffsetEntry> entries;
 	std::vector<ValueSpan> spans;
 	for (auto &located : collector.entries()) {
+		// The last section that starts before the entry's value holds it.
+		const auto after = std::upper_bound(section_starts.begin(), section_starts.end(), located.value_begin);
+		located.entry.game_section = static_cast<std::size_t>(after - section_starts.begin()) - 1;
+		located.entry.at = located.value_begin;
 		entries.push_back(std::move(located.entry));
 		spans.push_back({located.value_begin, located.value_end});
 	}
-	return GamedataFile(std::move(text), std::move(entries), std::move(spans));
+	std::vector<SignatureKey> signature_keys = collector.signature_keys();
+	for (std::size_t i = 0; i < signature_keys.size() && i < signature_sections.size(); ++i) {
+		signature_keys[i].game_section = signature_sections[i];
+	}
+	return GamedataFile(std::move(text), std::move(entries), std::move(spans), std::move(signature_keys),
+	                    std::move(blocks), std::move(game_sections));
+}
+
+std::string GamedataFile::with_key(KeyedSection section, std::size_t game_section, const std::string &name,
+                                   const std::string &key, const std::string &value) const {
+	const auto block = std::find_if(blocks_.begin(), blocks_.end(), [&](const EntryBlock &candidate) {
+		return candidate.section == section && candidate.game_section == game_section && candidate.name == name;
+	});
+	if (block == blocks_.end()) {
+		const std::string game = game_section < game_sections_.size() ? game_sections_[game_section].name : "?";
+		throw GamedataError("\"" + game + "\" has no " + (section == KeyedSection::Offsets ? "offset" : "signature") +
+		                    " \"" + name + "\" to set \"" + key + "\" of");
+	}
+	std::string result = text_;
+	for (const KeyAt &existing : block->keys) {
+		if (existing.key == key) {
+			return result.replace(existing.value.begin, existing.value.end - existing.value.begin, value);
+		}
+	}
+	const auto line_start = [&](std::size_t position) {
+		const std::size_t line_break = text_.rfind('\n', position);
+		return line_break == std::string::npos ? std::size_t{0} : line_break + 1;
+	};
+	const auto blanks_from = [&](std::size_t position) {
+		const std::size_t end = text_.find_first_not_of(" \t", position);
+		return text_.substr(position, (end == std::string::npos ? text_.size() : end) - position);
+	};
+	// Like the entry's last key: its indentation and the blanks between its
+	// key and its value. An entry without keys is indented one tab past its
+	// closing brace.
+	const std::size_t close_line = line_start(block->close);
+	std::string indentation = blanks_from(close_line) + "\t";
+	std::string separator = "\t";
+	if (!block->keys.empty()) {
+		const KeyAt &last = block->keys.back();
+		indentation = blanks_from(line_start(last.key_begin));
+		// The blanks stand between the closing quote of the key and the
+		// opening quote of the value, when both are quoted.
+		const std::size_t after_key = last.key_begin + last.key.size() + 1;
+		if (after_key < last.value.begin && blanks_from(after_key).size() + after_key + 1 == last.value.begin) {
+			separator = blanks_from(after_key);
+		}
+	}
+	// A brace that closes the entry on a line of its own keeps that line;
+	// one that follows the last key on its line gets a line of its own.
+	const bool brace_starts_line = close_line + blanks_from(close_line).size() == block->close;
+	const std::string line = indentation + "\"" + key + "\"" + separator + "\"" + value + "\"\n";
+	if (brace_starts_line) {
+		return result.insert(close_line, line);
+	}
+	return result.insert(block->close, "\n" + line + blanks_from(close_line));
 }
 
 std::string GamedataFile::with_values(const std::vector<NewValue> &new_values) const {

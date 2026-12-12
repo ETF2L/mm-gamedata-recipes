@@ -24,7 +24,8 @@ public:
 };
 
 // A number encoded in an instruction: its displacement or an immediate
-// (relative branch targets are none).
+// (relative branch targets are none). A displacement relative to the
+// instruction (64-bit) is the address it leads to, as the text shows it.
 struct EncodedNumber {
 	unsigned offset; // from the instruction's start
 	std::int64_t value;
@@ -50,6 +51,9 @@ public:
 	FunctionListing(std::string function, std::uint64_t address, std::vector<Instruction> instructions);
 
 	const std::string &function() const { return function_; }
+
+	// The function's address in the binary.
+	std::uint64_t address() const { return address_; }
 
 	// The function's size: where its last instruction ends.
 	std::uint64_t size() const { return size_; }

@@ -34,9 +34,13 @@ The example workflow looks for updates every six hours and checks every push to 
 1. Checks that the runner is x86_64 Linux with `bash`, `git`, `gh`, `curl`, `unzip` and `tar`.
 2. Downloads the `gamedata-check` archive of the release you pinned the action to, verifies its build provenance and
    unpacks it.
-3. Asks Steam for the current manifest ID of depot 232256, the Linux files of the TF2 dedicated server.
-4. Downloads the four server binaries of that manifest with [DepotDownloader](https://github.com/SteamRE/DepotDownloader),
-   anonymously, unless they are in the cache already, and checks that all four are there and are ELF files.
+3. Asks Steam for the current manifest IDs of depot 232256 and depot 232255, the Linux and the Windows files of the
+   TF2 dedicated server. Both together name the build: `depot 232256 manifest <linux>, depot 232255 manifest
+   <windows>` in the report, the pull request and the comment that closes one.
+4. Downloads the eight server binaries of those manifests (four for Linux, four for Windows, which
+   [Windows recipes](windows-recipes.md) are computed from) with
+   [DepotDownloader](https://github.com/SteamRE/DepotDownloader), anonymously, unless they are in the cache already,
+   and checks that all eight are there and are ELF and PE files.
 5. Finds every `<name>.recipes.toml` that git tracks and runs `gamedata-check` on the `<name>.txt` next to it.
 6. Writes the [report](#the-report) to the job summary.
 7. In update mode: opens or updates the pull request.
@@ -55,12 +59,20 @@ only one that is always current.
 **What gets committed.** Only the gamedata files the action checked and changed. Recipe files and everything else stay
 as they are. A gamedata file that git does not track gets a warning in the log and is left out of the commit.
 
+**Windows values** of recipes with [Windows tables](windows-recipes.md) are updated in the same run and the same
+pull request: signatures that no longer match are replaced, offsets and patch places corrected, and values a recipe
+computes but the file lacks are added. They are computed from the Windows binaries with the Linux ones as the guide,
+so both depots must be of the same build. Steam publishes them together; if a run catches them apart, its Windows
+recipes fail and the next run sets it right.
+
 **Keys without platform sections are never written.** Such a key holds one value for every platform, Windows
 included. When it differs from the current build, the job fails, and the report says so, so that someone changes it
 by hand. The other values still go into the pull request.
 
-**The pull request** is titled `Update gamedata for TF2 depot manifest <manifest>`. Its description is the report,
-followed by a footer saying that the branch is rewritten on every run.
+**The pull request** is titled `Update gamedata for TF2 depot 232256 manifest <linux>, depot 232255 manifest
+<windows>`, and so is its commit. Its description is the report, followed by a footer saying that the branch is
+rewritten on every run. The action finds its pull request by the branch, `pr-branch`, not by the title, so a new
+build updates the open pull request and its title.
 The commit is authored by `github-actions[bot]`.
 
 **When nothing changed.** If no gamedata file changed, nothing is pushed. If a pull request is still open, the action
@@ -112,7 +124,7 @@ come first:
 ````markdown
 ## Gamedata recipes
 
-Computed from the public TF2 dedicated server, depot 232256 manifest `9005275068547457276`.
+Computed from the public TF2 dedicated server, depot 232256 manifest 9005275068547457276, depot 232255 manifest 6319644510296542636.
 
 > [!WARNING]
 > Recipes failed or were skipped on this build: their values were left as they are and need a look by hand.
@@ -153,7 +165,8 @@ with:
 
 | Output | Meaning |
 |---|---|
-| `manifest` | The manifest ID of depot 232256 the values were computed from |
+| `manifest` | The manifest ID of depot 232256 (Linux) the values were computed from. With `windows-manifest` it names the build in the report and the pull request's title |
+| `windows-manifest` | The manifest ID of depot 232255 (Windows) the Windows values were computed from |
 | `result` | `ok`, `differs` or `failed`. In update mode, written values count as `ok`, so `differs` there means a key without platform sections differs |
 | `changed` | Update mode: `true` when a gamedata file changed, `false` otherwise |
 | `pull-request` | Update mode: the URL of the pull request that was opened or updated. Empty when none was, including when an unchanged update was [declined](#declining-an-update) |
@@ -210,8 +223,8 @@ A branch or a commit without a release fails, because there is no released binar
 
 ## Caching
 
-The action caches DepotDownloader and the server binaries with `actions/cache/restore` and `actions/cache/save`. The binaries are cached per manifest,
-so each TF2 build is downloaded once.
+The action caches DepotDownloader and the server binaries with `actions/cache/restore` and `actions/cache/save`. The binaries are cached per pair of
+manifests, so each TF2 build is downloaded once.
 
 The cache is saved right after the download, before `gamedata-check` runs. Runs right after a game update are the ones
 most likely to fail, and their downloads are the ones most worth keeping.

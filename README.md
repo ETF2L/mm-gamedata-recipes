@@ -1,7 +1,7 @@
 # mm-gamedata-recipes
 
-Keep the Linux numbers in your SourceMod gamedata files correct after every Team Fortress 2 update, without opening a
-disassembler.
+Keep the numbers and signatures in your SourceMod gamedata files correct after every Team Fortress 2 update, for
+Linux and Windows, without opening a disassembler.
 
 ## Why this exists
 
@@ -20,18 +20,25 @@ project lets you write that search down once, as a **recipe**, and have a tool r
 
 The same member recipes also find the patch positions of [SourceScramble](https://github.com/nosoop/SMExt-SourceScramble)
 `"MemPatches"` and the first `"read"` of SourceMod `"Addresses"`, and both kinds compute numbers in `"Keys"`.
-Signatures need nothing from this project: SourceMod resolves `@symbol` signatures on Linux by itself.
+Linux signatures need nothing from this project: SourceMod resolves `@symbol` signatures by itself.
+
+The Windows binaries have no symbol table. A recipe with a `windows` table computes the Windows value all the same,
+with the Linux binary of the same build as the guide: the byte signature of a function, a vtable index, an offset,
+the place of a patch. See [Windows recipes](docs/windows-recipes.md).
 
 ## What you get
 
 | Part | What it does | Who it is for |
 |---|---|---|
 | [`gamedata-check`](docs/gamedata-check.md) | Command line tool. Compares a gamedata file with what its recipes compute on a set of server binaries, or writes the computed values into the file. | Anyone writing or testing recipes |
-| [GitHub Action](docs/github-action.md) (`etf2l/mm-gamedata-recipes@v1`) | Downloads the current TF2 dedicated server, runs `gamedata-check` on your repository and opens a pull request with the new values, or fails a check when they are out of date. | Maintainers of plugins and extensions that ship gamedata |
+| [`gamedata-windows`](docs/gamedata-windows.md) | Command line tool. The workbench for Windows recipes: finds the Windows counterpart of a Linux function, prints the listing patterns match, shows vtable indices on both systems and proposes the recipes it can prove. | Anyone adding Windows support to gamedata, by hand or with an AI model |
+| [GitHub Action](docs/github-action.md) (`etf2l/mm-gamedata-recipes@v1`) | Downloads the current TF2 dedicated server for Linux and Windows, runs `gamedata-check` on your repository and opens a pull request with the new values, or fails a check when they are out of date. | Maintainers of plugins and extensions that ship gamedata |
 | [Metamod:Source plugin](docs/plugin.md) (`gamedata_recipes_mm`) | Computes the values inside the running server at startup and hands them to SourceMod as gamedata overrides. Ships with every release. | Server operators who cannot wait for a fixed release |
 
-Only Team Fortress 2 is supported. Only Linux values are computed, for 32-bit and 64-bit servers (`linux` and
-`linux64` in gamedata files). Windows values and signatures are never touched.
+Only Team Fortress 2 is supported. Values are computed for 32-bit and 64-bit servers on both systems: `linux` and
+`linux64` from the Linux binaries alone, `windows` and `windows64` by [Windows recipes](docs/windows-recipes.md),
+which need the Linux binaries of the same build next to the Windows ones. The plugin runs on Linux servers and
+computes Linux values.
 
 ## A first look
 
@@ -119,6 +126,9 @@ for the check mode, the inputs and the other requirements.
 | [Disassembly and patterns](docs/patterns.md) | know what the disassembly looks like and how to write patterns that survive updates |
 | [Memory patches and addresses](docs/mempatches-and-addresses.md) | compute SourceScramble `"MemPatches"` offsets or the `"read"` of an `"Addresses"` entry |
 | [gamedata-check](docs/gamedata-check.md) | run the command line tool, read its output and exit codes |
+| [Windows recipes](docs/windows-recipes.md) | have recipes compute Windows values as well: signatures, vtable indices, offsets, patch places |
+| [gamedata-windows](docs/gamedata-windows.md) | find the Windows counterpart of a function, read Windows listings, get recipes proposed |
+| [Windows gamedata skill](skills/windows-gamedata/SKILL.md) | follow a fixed procedure for the Windows side of a gamedata file, written for AI models |
 | [GitHub Action](docs/github-action.md) | automate updates or checks in a repository |
 | [Metamod:Source plugin](docs/plugin.md) | compute values on a running server |
 | [Troubleshooting](docs/troubleshooting.md) | understand an error message |
@@ -135,6 +145,6 @@ Two complete recipe files for real, public gamedata files are in [`examples/`](e
 
 MIT, see [`LICENSE.txt`](LICENSE.txt).
 
-`gamedata-check` and the plugin have Zydis, Zycore and toml++ (MIT) and PCRE2 (BSD 3-clause) built in. Their notices
+`gamedata-check`, `gamedata-windows` and the plugin have Zydis, Zycore and toml++ (MIT) and PCRE2 (BSD 3-clause) built in. Their notices
 ship next to the binaries in `THIRD-PARTY-NOTICES.txt`. The plugin is built against the headers of Metamod:Source
 (zlib).

@@ -2,11 +2,14 @@
 
 #include "gamedata_recipes/disassembly.hpp"
 
+#include <algorithm>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "check.hpp"
+#include "gamedata_recipes/recipes.hpp"
 
 using namespace gamedata_recipes;
 
@@ -56,6 +59,42 @@ void refuses_instructions_with_a_gap() {
 	             "the instruction at 2 of f does not follow the one before, which ends at 1");
 }
 
+// On 64-bit, an operand relative to the instruction shows the address it
+// leads to, and that address is the number "operand" recipes look for: the
+// position of the displacement that encodes it.
+void finds_the_operand_of_a_rip_relative_address() {
+	const ElfImage image = ElfImage::read_file(GDR_TEST_BINARY);
+	// A memory operand without a register shows a number where nothing has
+	// a name. In 64-bit code it is relative to the instruction and the
+	// listing shows the address it leads to; in the 32-bit tree it is the
+	// absolute address the instruction holds. Either way "operand" finds the
+	// bytes of the instruction that hold it.
+	const std::regex rip_relative("\\[(0x[0-9a-f]+)\\]");
+	std::size_t found = 0;
+	for (const auto &[name, symbol] : image.symbols()) {
+		if (!symbol.is_function || symbol.size == 0) {
+			continue;
+		}
+		const FunctionListing listing = FunctionListing::disassemble(image, name);
+		const auto &instructions = listing.instructions();
+		std::smatch match;
+		const auto first = std::find_if(instructions.begin(), instructions.end(), [&](const Instruction &instruction) {
+			return std::regex_search(instruction.text, match, rip_relative);
+		});
+		if (first == instructions.end()) {
+			continue;
+		}
+		// The first operand of that address in the function.
+		const MemberStep step{name, Pattern::compile("\\[(" + match[1].str() + ")\\]"), 1, 0,
+		                      MemberStep::Value::Operand};
+		CHECK(!first->numbers.empty());
+		CHECK_EQ(first->numbers.front().value, std::stol(match[1].str(), nullptr, 16));
+		CHECK_EQ(evaluate_member(step, listing), static_cast<long>(first->position + first->numbers.front().offset));
+		++found;
+	}
+	CHECK(found > 0);
+}
+
 } // namespace
 
 int main() {
@@ -64,5 +103,6 @@ int main() {
 	RUN_TEST(tells_instruction_boundaries);
 	RUN_TEST(prints_lines_with_their_addresses);
 	RUN_TEST(refuses_instructions_with_a_gap);
+	RUN_TEST(finds_the_operand_of_a_rip_relative_address);
 	return gdr_test::exit_code();
 }

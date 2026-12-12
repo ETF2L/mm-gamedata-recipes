@@ -1,8 +1,10 @@
 # gamedata-check
 
-`gamedata-check` is the command line tool of this project. It compares the Linux values of a gamedata file with what
-the file's recipes compute on a set of server binaries, writes the computed values into the file, or prints the
-disassembly of a function so you can write a pattern for it.
+`gamedata-check` is the command line tool of this project. It compares the values of a gamedata file with what the
+file's recipes compute on a set of server binaries, writes the computed values into the file, or prints the
+disassembly of a function so you can write a pattern for it. It computes Linux values from the Linux binaries, and
+the Windows values of recipes with [Windows tables](windows-recipes.md) from the Windows binaries with the Linux
+ones of the same build next to them.
 
 **On this page**
 
@@ -34,13 +36,14 @@ The recipes of `<path/name.txt>` are always read from `<path/name.recipes.toml>`
 
 ## Installing
 
-Every release has a statically linked x86_64 Linux binary attached, packed with `THIRD-PARTY-NOTICES.txt` in
+Every release has a statically linked x86_64 Linux binary attached, packed with
+[`gamedata-windows`](gamedata-windows.md) and `THIRD-PARTY-NOTICES.txt` in
 `gamedata-check-<version>-linux-x86_64.tar.gz`. It needs no libraries. To install the one of the latest release:
 
 ```
 gh release download --repo etf2l/mm-gamedata-recipes --pattern 'gamedata-check-*-linux-x86_64.tar.gz'
-tar -xzf gamedata-check-*-linux-x86_64.tar.gz gamedata-check
-install -m 755 gamedata-check ~/.local/bin/gamedata-check
+tar -xzf gamedata-check-*-linux-x86_64.tar.gz gamedata-check gamedata-windows
+install -m 755 gamedata-check gamedata-windows ~/.local/bin/
 ```
 
 Each release archive carries a build provenance attestation. To check that the file was built by this repository's
@@ -55,7 +58,7 @@ To build it from source, see [Contributing](../CONTRIBUTING.md#building).
 ## The server directory
 
 `<server-dir>` is the folder of a TF2 dedicated server, or any folder with the same layout. `gamedata-check` reads at
-most these four files from it:
+most these eight files from it, the Windows ones only when a recipe has a Windows table:
 
 | Library | Platform | Path |
 |---|---|---|
@@ -63,9 +66,16 @@ most these four files from it:
 | `engine` | `linux64` | `<server-dir>/bin/linux64/engine_srv.so` |
 | `server` | `linux` | `<server-dir>/tf/bin/server_srv.so` |
 | `server` | `linux64` | `<server-dir>/tf/bin/linux64/server_srv.so` |
+| `engine` | `windows` | `<server-dir>/bin/engine.dll` |
+| `engine` | `windows64` | `<server-dir>/bin/x64/engine.dll` |
+| `server` | `windows` | `<server-dir>/tf/bin/server.dll` |
+| `server` | `windows64` | `<server-dir>/tf/bin/x64/server.dll` |
 
-A missing file is not an error. The values that need it are reported as `skipped`. To get the files, see
-[Getting started](getting-started.md#step-2-get-the-server-binaries).
+A missing file is not an error. The values that need it are reported as `skipped`. A Windows value needs two
+files, the Windows binary and the Linux one of the same word size (`windows` with `linux`, `windows64` with
+`linux64`), **of the same build**. To get the Linux files, see
+[Getting started](getting-started.md#step-2-get-the-server-binaries); `scripts/fetch-binaries.sh <server-dir>`
+downloads all eight of the current build.
 
 ## Checking a gamedata file
 
@@ -80,9 +90,26 @@ ok       linux64  tf       CBaseClient::m_NetChannel: 224
 ...
 ```
 
-Every `linux` and `linux64` value of the file that has a recipe gets one line. A key without platform sections holds
-the value of every platform; it gets a line for each of `linux` and `linux64` that its recipe covers. Values without
-a recipe and values of other platforms (`windows`, `windows64`, `mac`) are not mentioned.
+Every value of the file that has a recipe for its platform gets one line: `linux` and `linux64` values, and
+`windows` and `windows64` values whose recipe has a [Windows table](windows-recipes.md). A key without platform
+sections holds the value of every platform; it gets a line for each of `linux` and `linux64` that its recipe covers.
+Values without a recipe and values of other platforms (`mac`) are not mentioned.
+
+Only what a TF2 server reads is checked: the `"tf"` and `"*"` sections, and `"#default"` sections up to a
+`"#supported"` section that rules TF2 out. TF2 is the game `tf` and the engine `tf2`, also `orangebox_valve`.
+SourceMod reads the `"#supported"` keys in order: a `"game"` that matches counts unless an `"engine"` before it did
+not match, and the other way round. So `"engine" "bms"` followed by `"game" "tf"` rules TF2 out, and so does an empty
+`"#supported" { }`. What stands in the `"#default"` section before such a `"#supported"` is read all the same; what
+follows it is not.
+
+Where several of these sections have an entry of one name, the Windows values and the signatures that memory
+patches and addresses count from are read as SourceMod reads them. It reads the file twice, first the sections for
+the engine `orangebox_valve`, then those for `tf2`, each time in file order, and a value replaces the one read
+before it. The entry read last counts, with the platform keys it lacks from the earlier ones; an empty signature
+replaces nothing. A signature value is looked up in the `"library"` of the entry it was read from, so one taken from
+an earlier entry keeps that entry's library. Its recipe is the one that applies to the game section of that last entry, and new keys are
+written there. A `"#default"` after `"tf"` therefore counts, unless its `"#supported"` names only `orangebox_valve`:
+then `"tf"` is read after it in the second pass.
 
 ## Output format
 
@@ -94,10 +121,10 @@ Each line has five fields:
 
 | Field | Content |
 |---|---|
-| status | `ok`, `differs`, `written`, `skipped` or `failed`, see [Statuses](#statuses) |
-| platform | `linux` or `linux64`; `-` for a recipe without a value |
+| status | `ok`, `differs`, `missing`, `written`, `skipped` or `failed`, see [Statuses](#statuses) |
+| platform | `linux`, `linux64`, `windows` or `windows64`; `-` for a recipe without a value |
 | game | The game section of the value: `tf`, `#default` and so on; `-` for a recipe without a value |
-| name | The value's name. Memory patches are shown as `MemPatches/<name>`, addresses as `Addresses/<name>`, keys as `Keys/<name>`, offsets with their plain name |
+| name | The value's name. Memory patches are shown as `MemPatches/<name>`, addresses as `Addresses/<name>`, keys as `Keys/<name>`, signatures (Windows only) as `Signatures/<name>`, offsets with their plain name |
 | detail | Depends on the status |
 
 The first three fields are padded to eight characters so that the columns line up. Longer content pushes the rest of
@@ -105,8 +132,11 @@ the line to the right.
 
 The order is fixed:
 
-1. Recipes that have no value in the file, one `failed` line each, with `-` for platform and game.
-2. One line per computed value, in the order the values appear in the file.
+1. Recipes that have no entry in the file, one `failed` line each, with `-` for platform and game: a recipe that
+   computes a value needs an `"Offsets"`, `"MemPatches"`, `"Addresses"` or `"Keys"` entry of its name, a recipe
+   with a [signature table](windows-recipes.md#signature-recipes) a `"Signatures"` entry.
+2. One line per computed Linux value, in the order the values appear in the file.
+3. One line per computed Windows value: signatures first, then the other values, in file order.
 
 The output is meant to be read by people and by simple tools like `grep`. To count the failures:
 
@@ -120,7 +150,8 @@ gamedata-check ~/tf2-server mygame.txt | grep -c '^failed '
 |---|---|---|
 | `ok` | The file's value equals the computed one | the value as written in the file |
 | `differs` | The file's value is out of date | `<old> -> <new>`, the new value in the old one's notation; for a key without platform sections followed by `(a key of every platform, never written)` |
-| `written` | With `--write`: the value differed and has been written | `<old> -> <new>` |
+| `missing` | A Windows table computes a value the file does not have | the value |
+| `written` | With `--write`: the value differed or was missing and has been written | `<old> -> <new>`, or the new value |
 | `skipped` | A binary the recipe needs is not in `<server-dir>` | which binary is missing |
 | `failed` | The value could not be computed, or the file could not be written | the reason, with every reading when the value has [several recipes](recipes.md#several-recipes-for-one-value) |
 
@@ -133,13 +164,15 @@ written  linux    tf       CBaseClient::m_NetChannel: 0xc0 -> 0xc4
 skipped  linux64  tf       CNetChan::SendNetMsg: no engine binary for linux64
 failed   linux    tf       MemPatches/CTFPlayer::GetLoadoutItem::nopnop: at 128h: the verify bytes are not there (byte 0 differs)
 failed   -        -        CBaseClient::Gone: has a recipe but no offset in sourcetvmanager.games.txt
+failed   -        -        CHLTVServer::Gone: has a recipe but no signature in sourcetvmanager.games.txt
 ```
 
 Values are compared as numbers, read the way the gamedata file's reader reads them. `0xc4` and `196` are equal in
 `"Offsets"`; `C4h` is equal to them in `"MemPatches"`. A value in the file that is not a number fails.
 
 A recipe that cannot fit its value no matter what the binaries hold fails even when the binaries are missing, never
-`skipped`. An example is a patch recipe without `value = "position"`.
+`skipped`, on Linux and Windows alike. An example is a patch recipe without `value = "position"`, or a vtable recipe
+for an address.
 
 ## Writing values with --write
 
@@ -151,8 +184,13 @@ written  linux    tf       CBaseClient::m_NetChannel: 0xc0 -> 0xc4
 
 What `--write` changes:
 
-- **Only the numbers that differ.** Comments, whitespace, ordering, other platforms and every other byte of the file
+- **Only the values that differ or are missing.** Comments, whitespace, ordering and every other byte of the file
   stay as they were.
+- **Missing Windows values are added** to `"Signatures"` and `"Offsets"` entries, as the entry's last line, indented
+  and spaced like its last key. A memory patch or an address without a section for the platform is not added (its
+  `"verify"` and `"patch"` are yours to write): it fails, with the place the recipe found.
+- **A Windows signature is replaced** when it does not match exactly once at the start of the function its recipe
+  names; the new one is the shortest that does.
 - **Each number in its old notation.** `72` stays decimal, `0x48` stays `0x`-hexadecimal, `48h` keeps its `h` suffix.
   An `0X` prefix stays uppercase, and hexadecimal digits are uppercase when the old value had uppercase digits
   (`4Ah` becomes, for example, `4Ch`). A negative value gets a sign: `-72`, `-0x48`.
@@ -213,10 +251,10 @@ non-virtual thunk to CBaseClient::GetNetChannel()
 | Code | Meaning |
 |---|---|
 | 0 | Every value is `ok`, `written` or `skipped` |
-| 1 | At least one value `differs`, none `failed`. With `--write` only a key without platform sections can differ |
+| 1 | At least one value `differs` or is `missing`, none `failed`. With `--write` only a key without platform sections can differ |
 | 2 | At least one value `failed`, or a file could not be read or parsed, or the command line is wrong |
 
-`skipped` values do not affect the exit code. If you need every value checked, make sure all four binaries are there.
+`skipped` values do not affect the exit code. If you need every value checked, make sure all the binaries are there.
 
 Errors that stop the whole run are printed on standard error, prefixed with `gamedata-check:`, and exit with 2:
 
@@ -250,9 +288,11 @@ case $? in
 esac
 ```
 
-**Test a recipe against several builds.** Download the binaries of earlier builds with DepotDownloader and a manifest
-ID from [SteamDB](https://steamdb.info/depot/232256/manifests/). Older manifests need a Steam login. `files.txt` is the
-list of the four binaries from [Getting started](getting-started.md#step-2-get-the-server-binaries):
+**Test a recipe against several builds.** `scripts/check-builds.sh` does this for Linux and Windows values alike,
+see [Testing against older builds](windows-recipes.md#testing-against-older-builds). By hand, for Linux: download the
+binaries of earlier builds with DepotDownloader and a manifest ID from
+[SteamDB](https://steamdb.info/depot/232256/manifests/). Older manifests need a Steam login. `files.txt` is the list
+of the four binaries from [Getting started](getting-started.md#step-2-get-the-server-binaries):
 
 ```
 DepotDownloader -app 232250 -depot 232256 -os linux -manifest <manifest> -filelist files.txt \

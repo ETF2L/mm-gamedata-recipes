@@ -54,17 +54,14 @@ struct KeyFields {};
 
 // What only a "MemPatches" entry has.
 struct PatchFields {
-	// The symbol the signature names on this platform ("@<symbol>" without the
-	// "@"), empty when it is a byte pattern or missing.
-	std::string signature_symbol;
 	std::string verify; // the patch's bytes as written, empty when it has none
 	std::string patch;
+	std::string signature; // the signature's key
 };
 
 // What only an "Addresses" entry has.
 struct AddressFields {
-	std::string signature;        // the signature's key
-	std::string signature_symbol; // as for PatchFields
+	std::string signature; // the signature's key
 	// Every "read" and "offset" of the platform in SourceMod's order, the
 	// first of which is this entry.
 	std::vector<AddressRead> reads;
@@ -80,6 +77,13 @@ struct OffsetEntry {
 	std::string value; // the value as written
 	std::variant<OffsetFields, PatchFields, AddressFields, KeyFields> fields;
 
+	// Which game section of the file it stands in: an index into
+	// GamedataFile::game_sections. A file can have several of one name.
+	std::size_t game_section = 0;
+
+	// Where its value stands in the text, as an offset.
+	std::size_t at = 0;
+
 	Section section() const {
 		if (std::holds_alternative<PatchFields>(fields)) {
 			return Section::MemPatches;
@@ -93,6 +97,37 @@ struct OffsetEntry {
 	// A key without a platform section: its one value is every platform's.
 	bool is_for_every_platform() const { return platform.empty(); }
 };
+
+// One key of a "Signatures" entry, as written: a platform with its
+// signature ("linux" "@_ZN...", "windows" "\x55\x8B..."), or "library".
+struct SignatureKey {
+	std::string game;
+	std::string name;
+	std::string key;
+	std::string value;
+	std::size_t game_section = 0; // as for OffsetEntry
+	std::size_t at = 0;           // as for OffsetEntry
+};
+
+// A "#supported" section of a game section: its keys in file order, which
+// say which engines and games a "#default" section is for ("engine"
+// "orangebox_valve", "game" "tf"), and where it ends in the text (its "}").
+struct SupportedSection {
+	std::vector<std::pair<std::string, std::string>> keys;
+	std::size_t end = 0;
+};
+
+// A section of "Games": its name ("tf", "#default") and its "#supported"
+// sections, in file order (see tf2_gamedata.hpp for how SourceMod reads
+// them).
+struct GameSection {
+	std::string name;
+	std::vector<SupportedSection> supported;
+};
+
+// The sections whose entries hold one value per platform key, which
+// set_key writes.
+enum class KeyedSection { Offsets, Signatures };
 
 // A new value for an entry of a GamedataFile.
 struct NewValue {
@@ -116,12 +151,28 @@ public:
 	const std::string &text() const { return text_; }
 	const std::vector<OffsetEntry> &entries() const { return entries_; }
 
+	// The sections of "Games", in file order.
+	const std::vector<GameSection> &game_sections() const { return game_sections_; }
+
+	// Every key of every "Signatures" entry, in file order.
+	const std::vector<SignatureKey> &signature_keys() const { return signature_keys_; }
+
 	// The text with the values of the given entries, which must be entries
 	// of this file, replaced by the new values, each written the way its old
 	// value was (see format_like); comments and layout stay. Throws
 	// GamedataError for an entry of another file and for a key of every
 	// platform, which a value computed for one platform must not replace.
 	std::string with_values(const std::vector<NewValue> &new_values) const;
+
+	// The text with a key of an entry of "Offsets" or "Signatures" set to a
+	// value: "windows" of the signature "CTFPlayer::Regenerate" in "tf", for
+	// instance. An existing value is replaced where it stands; a new key is
+	// added as the entry's last line, indented and spaced like the entry's
+	// other keys. The value is written as given, between double quotes.
+	// game_section is an index into game_sections. Throws GamedataError
+	// when that section has no such entry.
+	std::string with_key(KeyedSection section, std::size_t game_section, const std::string &name,
+	                     const std::string &key, const std::string &value) const;
 
 private:
 	// Where a value stands in the text: its characters, quotes excluded.
@@ -130,12 +181,33 @@ private:
 		std::size_t end;
 	};
 
-	GamedataFile(std::string text, std::vector<OffsetEntry> entries, std::vector<ValueSpan> spans)
-	    : text_(std::move(text)), entries_(std::move(entries)), spans_(std::move(spans)) {}
+	// An entry of a keyed section: where its keys and its closing brace stand.
+	struct KeyAt {
+		std::string key;
+		std::size_t key_begin; // of the key's characters, quotes excluded
+		ValueSpan value;
+	};
+	struct EntryBlock {
+		KeyedSection section;
+		std::size_t game_section;
+		std::string name;
+		std::vector<KeyAt> keys;
+		std::size_t close = 0; // of its "}"
+	};
+
+	GamedataFile(std::string text, std::vector<OffsetEntry> entries, std::vector<ValueSpan> spans,
+	             std::vector<SignatureKey> signature_keys, std::vector<EntryBlock> blocks,
+	             std::vector<GameSection> game_sections)
+	    : text_(std::move(text)), entries_(std::move(entries)), spans_(std::move(spans)),
+	      signature_keys_(std::move(signature_keys)), blocks_(std::move(blocks)),
+	      game_sections_(std::move(game_sections)) {}
 
 	std::string text_;
 	std::vector<OffsetEntry> entries_;
 	std::vector<ValueSpan> spans_; // of each entry, by its index
+	std::vector<SignatureKey> signature_keys_;
+	std::vector<EntryBlock> blocks_;
+	std::vector<GameSection> game_sections_;
 };
 
 // A gamedata file that contains only these values, headed by the comment

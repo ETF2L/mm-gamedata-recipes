@@ -119,7 +119,7 @@ What the group must capture depends on the recipe's `value`:
 |---|---|
 | `"number"` | the number, such as `0xc4`. If the group does not take part in the match, the value is 0 |
 | `"position"` | anything on the line of the instruction you want, usually its mnemonic: `(jz)`, `(call)` |
-| `"operand"` | the number as it appears in the instruction: displacement or immediate (sign-extended immediates do not work, see [position or operand](mempatches-and-addresses.md#position-or-operand)) |
+| `"operand"` | the number as it appears in the instruction: displacement or immediate (sign-extended immediates do not work, see [position or operand](mempatches-and-addresses.md#position-or-operand)). For a 64-bit operand relative to the instruction, the address the listing shows: `(0x[0-9a-f]+)` in `mov rax, [0x1d3f8c0]` |
 
 To capture a negative displacement, include the sign: `\[\w+\+?(-?0x[0-9a-f]+)\]` captures `-0x1c` from
 `[ebp-0x1c]`.

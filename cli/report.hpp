@@ -1,14 +1,13 @@
 // Copyright 2026 ETF2L Contributors, davenonymous
 //
-// What gamedata-check prints for a checked gamedata file and the exit code
-// it ends with (see docs/gamedata-check.md).
+// What gamedata-check prints for the lines of a checked gamedata file and
+// the exit code it ends with (see docs/gamedata-check.md).
 #pragma once
 
-#include <optional>
 #include <string>
 #include <vector>
 
-#include "gamedata_recipes/check.hpp"
+#include "gamedata_recipes/check_file.hpp"
 
 namespace gamedata_check {
 
@@ -16,37 +15,13 @@ constexpr int kExitEqual = 0;
 constexpr int kExitDiffers = 1;
 constexpr int kExitFailed = 2;
 
-struct ReportLine {
-	enum class Status { Ok, Differs, Written, Skipped, Failed };
-
-	Status status;
-	std::string platform; // "-" for a recipe without an entry
-	std::string game;     // likewise
-	std::string name;     // as in the file, "<section>/<name>" for MemPatches, Addresses and Keys
-	std::string detail;
-};
-
 // "<status> <platform> <game> <name>: <detail>", the first three padded to
-// eight characters, without a newline.
-std::string format_line(const ReportLine &line);
+// eight characters, "-" for a platform or game that is not there (of a
+// recipe without an entry); without a newline.
+std::string format_line(const gamedata_recipes::CheckLine &line);
 
-struct Report {
-	// The recipes without an entry first, then a line per checked value in
-	// file order.
-	std::vector<ReportLine> lines;
-	// With --write, the file with the changed values, when there are any.
-	std::optional<std::string> text_to_write;
-
-	// kExitFailed when a line failed, else kExitDiffers when a value differs,
-	// else kExitEqual; skipped values count for nothing.
-	int exit_code() const;
-};
-
-// write: whether --write was given, so that changed values are written.
-Report make_report(const gamedata_recipes::CheckResult &result, const std::string &gamedata_name, bool write);
-
-// The report after its text_to_write could not be written: the written
-// values fail, with the reason.
-Report with_write_failure(Report report, const std::string &reason);
+// kExitFailed when a line failed, else kExitDiffers when a value differs
+// or is missing, else kExitEqual; skipped values count for nothing.
+int exit_code(const std::vector<gamedata_recipes::CheckLine> &lines);
 
 } // namespace gamedata_check

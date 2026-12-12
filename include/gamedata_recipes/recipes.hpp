@@ -25,6 +25,30 @@
 //                    instruction in whose line the group begins, for the
 //                    "read" of an Address)
 //
+// A "windows" or "windows64" subtable makes the table apply to that
+// Windows platform as well, with these differences (see
+// windows_recipes.hpp for how they are computed):
+//
+//   - a function is named by the Linux symbol of its counterpart
+//     ("function", usually inherited from the table), by "text": a string
+//     that only this function refers to in the Windows binary, or by where
+//     it is called: "via" (the Linux symbol of a function that calls it;
+//     "via_text" names that one by a string, and a table as "via", with
+//     these same keys, by a call in turn) with "via_pattern", whose capture
+//     group begins in the line of the call, and "via_nth";
+//   - a vtable index is that of the Linux slot of "method", translated;
+//   - the pattern of a member value is matched against the Windows listing
+//     of the function;
+//   - a table without "vtable" and "pattern" is a signature: the value of
+//     the "Signatures" entry of the recipe's name, a byte signature of the
+//     function ("function", "text" or "via"; without them, the function of
+//     the entry's Linux symbol). A recipe has at most one signature per
+//     Windows platform.
+//
+// Windows subtables do not change which Linux platforms a table applies to,
+// except that a table whose own keys form no Linux recipe (a signature)
+// then applies to none.
+//
 // A recipe applies to every game section of the gamedata file ("tf",
 // "#default", ...), unless "games" names the sections it applies to: a
 // top-level "games" array for every recipe of the file, or one in a recipe's
@@ -40,6 +64,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -65,36 +90,78 @@ struct VtableStep {
 	std::string method;
 };
 
+struct CallSite;
+
+// Which function a step reads: by its Linux symbol (on Windows, its
+// counterpart's), by a text only it refers to (Windows only), or by a call
+// of it (Windows only). An empty symbol names the function of the
+// "Signatures" entry's own Linux symbol (signatures only).
+struct FunctionRef {
+	struct Text {
+		std::string text;
+	};
+
+	std::variant<std::string, Text, std::shared_ptr<const CallSite>> by;
+};
+
+// A call of a function, which names it in a Windows binary: the pattern's
+// capture group begins in the line of the call or jump, in the listing of
+// the calling function.
+struct CallSite {
+	FunctionRef caller;
+	Pattern pattern;
+	std::optional<unsigned> nth;
+};
+
 struct MemberStep {
 	// What the match yields: the number its capture group captured, the
 	// position of the instruction where the group begins, or the position of
 	// the bytes in that instruction that hold the captured number.
 	enum class Value { Number, Position, Operand };
 
-	std::string function;
+	FunctionRef function; // on Linux always a symbol
 	Pattern pattern;
 	std::optional<unsigned> nth; // without it, the pattern must match once
 	long add = 0;
 	Value value = Value::Number;
 };
 
+// One reading of a value.
 struct Step {
 	Library library;
 	std::variant<VtableStep, MemberStep> how;
 };
 
-// All the steps of an offset, per platform; they must all give one value.
-// A platform the recipe does not apply to has no entry in steps; one that it
-// applies to has at least one step.
+// The byte signature of a Windows function, the value of the "Signatures"
+// entry of the recipe's name.
+struct SignatureRecipe {
+	Library library;
+	FunctionRef function;
+};
+
+// What a recipe computes on one platform: the readings of its value, which
+// must all give one value, and on Windows the signature of its name. At
+// least one of the two is there.
+struct PlatformRecipe {
+	std::vector<Step> readings;
+	std::optional<SignatureRecipe> signature;
+};
+
+// A platform the recipe does not apply to has no entry in platforms.
 struct Recipe {
 	std::string name;
-	std::map<Platform, std::vector<Step>> steps;
+	std::map<Platform, PlatformRecipe> platforms;
 	std::optional<std::vector<std::string>> games; // the game sections it applies to; none: all
 
 	bool applies_to_game(const std::string &game) const {
 		return !games || std::find(games->begin(), games->end(), game) != games->end();
 	}
 };
+
+// The _ZTV symbol of a vtable as "vtable" names it: a _ZTV symbol as it
+// is, a plain class name (letters, digits and "_") mangled; none for
+// anything else.
+std::optional<std::string> vtable_symbol_of(const std::string &vtable);
 
 // Throws RecipeError naming the recipe and the key that is wrong.
 std::vector<Recipe> parse_recipes(std::string_view toml_text);
@@ -103,9 +170,9 @@ std::vector<Recipe> parse_recipes(std::string_view toml_text);
 // ElfError when the binary does not have what the step looks for.
 long evaluate_vtable(const VtableStep &step, const ElfImage &image);
 
-// What the pattern finds in the listing of the step's function. Throws
-// RecipeError or PatternError when it finds nothing that fits;
-// std::invalid_argument when the listing is of another function.
+// What the pattern finds in the listing, which is that of the function the
+// step names. Throws RecipeError or PatternError when it finds nothing that
+// fits.
 long evaluate_member(const MemberStep &step, const FunctionListing &listing);
 
 } // namespace gamedata_recipes

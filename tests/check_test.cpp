@@ -167,6 +167,22 @@ void checks_a_file_against_its_recipes() {
 	CHECK_EQ(check_gamedata(gamedata_path, {Platform::Linux64}, binaries).values.size(), 1u);
 }
 
+void checks_the_values_a_tf2_server_reads() {
+	const TemporaryDirectory directory;
+	const fs::path gamedata_path = directory.path() / "x.txt";
+	// SourceMod reads Before, then skips the rest of the section.
+	write_text(gamedata_path, "\"Games\" { \"#default\" { \"Offsets\" { \"Before\" { \"linux\" \"1\" } }\n"
+	                          "\"#supported\" { \"engine\" \"bms\" }\n"
+	                          "\"Offsets\" { \"After\" { \"linux\" \"2\" } } } }\n");
+	write_text(directory.path() / "x.recipes.toml",
+	           "games = [\"#default\"]\n[\"Before\"]\nlibrary = \"engine\"\nvtable = \"A\"\nmethod = \"m\"\n"
+	           "[\"After\"]\nlibrary = \"engine\"\nvtable = \"A\"\nmethod = \"m\"\n");
+	Binaries binaries = no_binaries();
+	const CheckResult result = check_gamedata(gamedata_path, {Platform::Linux}, binaries);
+	CHECK_EQ(result.values.size(), 1u);
+	CHECK(!result.values.empty() && result.values.front().entry->name == "Before");
+}
+
 void names_the_file_of_an_error() {
 	const TemporaryDirectory directory;
 	const fs::path gamedata_path = directory.path() / "x.txt";
@@ -197,6 +213,7 @@ int main() {
 	RUN_TEST(a_value_the_file_cannot_hold_fails_but_stays_computed);
 	RUN_TEST(gives_the_changed_and_the_computed_values);
 	RUN_TEST(checks_a_file_against_its_recipes);
+	RUN_TEST(checks_the_values_a_tf2_server_reads);
 	RUN_TEST(names_the_file_of_an_error);
 	return gdr_test::exit_code();
 }

@@ -48,7 +48,8 @@ run_check() {
 	local mode="$1"
 	status=0
 	output="$(cd "$work/repo" && FILES="${FILES:-}" GITHUB_OUTPUT="$work/outputs" "$ACTION_DIR/run-check.sh" run "$mode" \
-		"$work/gamedata-check" "$work/server" 123 "$work/report.md" "$work/checked-files" 2>/dev/null)" || status=$?
+		"$work/gamedata-check" "$work/server" "depot 232256 manifest 123, depot 232255 manifest 456" "$work/report.md" \
+		"$work/checked-files" 2>/dev/null)" || status=$?
 }
 
 reports_failed_files_first() {
@@ -62,10 +63,10 @@ reports_failed_files_first() {
 	check_contains "$(<"$work/outputs")" "result=failed" "result output"
 	local report
 	report="$(<"$work/report.md")"
-	check_contains "$report" "depot 232256 manifest \`123\`" "manifest"
+	check_contains "$report" "Computed from the public TF2 dedicated server, depot 232256 manifest 123, depot 232255 manifest 456." "build"
 	check_contains "$report" "> [!WARNING]" "warning"
-	check_contains "$report" "### \`g/failed.txt\`: 1 failed, 0 skipped, 0 differ, 0 written, 0 ok" "failed counts"
-	check_contains "$report" "### \`g/differs.txt\`: 0 failed, 0 skipped, 1 differ, 0 written, 1 ok" "differs counts"
+	check_contains "$report" "### \`g/failed.txt\`: 1 failed, 0 skipped, 0 differ, 0 missing, 0 written, 0 ok" "failed counts"
+	check_contains "$report" "### \`g/differs.txt\`: 0 failed, 0 skipped, 1 differ, 0 missing, 0 written, 1 ok" "differs counts"
 	check_lacks "$report" "B: 1" "ok line"
 	local headings
 	headings="$(grep '^### ' "$work/report.md" | cut -d'`' -f2 | tr '\n' ' ')"

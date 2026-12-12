@@ -15,6 +15,8 @@ library = "server"
 function = "_ZN15CEconItemSystem15ReloadWhitelistEv"
 value = "position"
 pattern = 'call _ZN9KeyValuesC1EPKc[^\n]*\n(?:.*\n){0,8}?test \w+, \w+\n(jz) '
+windows = { pattern = 'push "item_whitelist"\n(?:.*\n){0,8}?cmp dword ptr \[\w+\+0x30\], 0x0\n(jz) ' }
+windows64 = { pattern = 'lea rdx, \["item_whitelist"\]\n(?:.*\n){0,12}?cmp (?:dword ptr )?\[\w+\+0x58\], \w+\n(jz) ' }
 
 ["CEconItemSystem::ReloadWhitelist::nopMsg"]
 # " -> Removing %s" / " -> Allowing %s": the second Msg.
@@ -23,6 +25,8 @@ function = "_ZN15CEconItemSystem15ReloadWhitelistEv"
 value = "position"
 pattern = '^(call) Msg$'
 nth = 2
+windows = { pattern = 'push " -> %s \x27%s\x27\\n"\n(call) \[Msg\]$', nth = 1 }
+windows64 = { pattern = 'lea rcx, \[" -> %s \x27%s\x27\\n"\]\n(call) \[Msg\]$', nth = 1 }
 
 ["CEconItemSystem::ReloadWhitelist::nopWarning"]
 # The only Warning.
@@ -30,6 +34,8 @@ library = "server"
 function = "_ZN15CEconItemSystem15ReloadWhitelistEv"
 value = "position"
 pattern = '^(call) Warning$'
+windows = { pattern = '^(call) \[Warning\]$' }
+windows64 = { pattern = '^(call) \[Warning\]$' }
 
 ["CTFPlayer::GetLoadoutItem::nopnop"]
 # The branch on IsInTournamentMode's result.
@@ -37,3 +43,35 @@ library = "server"
 function = "_ZN9CTFPlayer14GetLoadoutItemEiib"
 value = "position"
 pattern = 'call _ZN24CTeamplayRoundBasedRules18IsInTournamentModeEv\n(?:.*\n){0,3}?test al, al\n(jz) '
+windows = { pattern = 'call _ZN24CTeamplayRoundBasedRules18IsInTournamentModeEv\n(?:.*\n){0,3}?test al, al\n(jz) ' }
+windows64 = { pattern = 'call _ZN24CTeamplayRoundBasedRules18IsInTournamentModeEv\n(?:.*\n){0,3}?test al, al\n(jz) ' }
+
+["ItemSystem"]
+# A signature. The console command item_show_whitelistable_definitions prints
+# "Available item definitions for whitelisting:" and then asks for the item
+# system: the first call after that Msg. (The Linux build has ItemSystem
+# inlined there.)
+library = "server"
+
+["ItemSystem".windows]
+via_text    = "Available item definitions for whitelisting:\n"
+via_pattern = 'push "Available item definitions for whitelisting:\\n"\ncall \[Msg\]\n(?:.*\n){0,2}?(call) '
+
+["ItemSystem".windows64]
+via_text    = "Available item definitions for whitelisting:\n"
+via_pattern = 'lea rcx, \["Available item definitions for whitelisting:\\n"\]\ncall \[Msg\]\n(?:.*\n){0,2}?(call) '
+
+# Values the tool proves by itself: signatures of the functions the entries'
+# Linux symbols name, and indices of virtual functions.
+
+# The signature of the entry's Linux symbol's counterpart.
+["CEconItemSystem::ReloadWhitelist"]
+library   = "server"
+windows   = {}
+windows64 = {}
+
+# The signature of the entry's Linux symbol's counterpart.
+["CTFPlayer::GetLoadoutItem"]
+library   = "server"
+windows   = {}
+windows64 = {}

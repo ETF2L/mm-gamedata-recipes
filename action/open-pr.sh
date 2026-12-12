@@ -15,10 +15,13 @@
 # track is reported and left out: it is no file of the repository the pull
 # request could change.
 #
-#   open-pr.sh <pr-branch> <manifest> <report> <checked-files>
+#   open-pr.sh <pr-branch> <build> <report> <checked-files>
 #
-# The description of the pull request is the report, cut at a line to fit
-# GitHub's limit when it is longer, with a pointer to the job summary.
+# <build> names the server build in the title, the commit and the comment
+# that closes a pull request (fetch-server.sh's step output "build"). Pull
+# requests are found by their branch, not their title. The description of
+# the pull request is the report, cut at a line to fit GitHub's limit when it
+# is longer, with a pointer to the job summary.
 #
 # Needs GH_TOKEN, GITHUB_REF and GITHUB_REF_NAME (set in GitHub Actions). Sets
 # the step outputs "changed" (true or false) and "pull-request" (its URL).
@@ -107,8 +110,9 @@ pull_request_body() {
 	printf '%s%s%s' "$report_text" "$note" "$footer"
 }
 
-[[ $# -eq 4 ]] || die "usage: open-pr.sh <pr-branch> <manifest> <report> <checked-files>"
-pr_branch="$1" manifest="$2" report="$(absolute_path "$3")" checked_files="$(absolute_path "$4")"
+[[ $# -eq 4 ]] || die "usage: open-pr.sh <pr-branch> <build> <report> <checked-files>"
+pr_branch="$1" build="$2" report="$(absolute_path "$3")" checked_files="$(absolute_path "$4")"
+[[ -n "$build" ]] || die "no build to name the pull request by"
 [[ "${GITHUB_REF:-}" == refs/heads/* ]] || die "the workflow must run on a branch to open a pull request against it, not on ${GITHUB_REF:-an unknown ref}"
 base="$GITHUB_REF_NAME"
 [[ "$pr_branch" != "$base" ]] || die "pr-branch must differ from the branch the workflow runs on ($base)"
@@ -124,14 +128,14 @@ if [[ ${#changed_gamedata[@]} -eq 0 ]]; then
 	stale_pr="$(find_open_pull_request "$pr_branch" "$base")"
 	if [[ -n "$stale_pr" ]]; then
 		gh pr close "$stale_pr" --delete-branch \
-			--comment "$base already holds the values of TF2 depot manifest $manifest, so this pull request has nothing left to merge."
+			--comment "$base already holds the values of TF2 $build, so this pull request has nothing left to merge."
 		echo "Closed $stale_pr: $base already holds these values."
 	fi
 	exit 0
 fi
 set_output changed true
 
-title="Update gamedata for TF2 depot manifest $manifest"
+title="Update gamedata for TF2 $build"
 # The job's later steps get the checkout they had before, not the pull
 # request's branch, whether this script succeeds or fails.
 if checked_out_branch="$(git symbolic-ref -q --short HEAD)"; then

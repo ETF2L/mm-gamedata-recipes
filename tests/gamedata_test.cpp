@@ -93,11 +93,9 @@ void reads_patch_fields_from_the_patch_and_its_platform() {
 	}
 	const auto &fields = std::get<PatchFields>(patch->fields);
 	CHECK_EQ(patch->value, std::string("48h"));
-	CHECK_EQ(fields.signature_symbol, std::string("_ZN11CHLTVServer8ShutdownEv"));
 	CHECK_EQ(fields.verify, std::string("\\x74"));
 	CHECK_EQ(fields.patch, std::string("\\x90\\x90"));
-	const OffsetEntry *windows = find_entry(entries, "Shutdown::nop", "windows");
-	CHECK(windows != nullptr && std::get<PatchFields>(windows->fields).signature_symbol.empty());
+	CHECK_EQ(fields.signature, std::string("Shutdown"));
 }
 
 void reads_the_first_read_of_an_address_in_a_platform_section() {
@@ -111,7 +109,6 @@ void reads_the_first_read_of_an_address_in_a_platform_section() {
 	const auto &fields = std::get<AddressFields>(address->fields);
 	CHECK_EQ(address->value, std::string("24"));
 	CHECK_EQ(fields.signature, std::string("Shutdown"));
-	CHECK_EQ(fields.signature_symbol, std::string("_ZN11CHLTVServer8ShutdownEv"));
 	CHECK_EQ(fields.reads.size(), 2u);
 	CHECK_EQ(fields.reads.back().key, std::string("offset"));
 	// Its first read stands outside the platform section.
@@ -261,6 +258,75 @@ void renders_keys_in_an_override_as_they_stand() {
 	CHECK_EQ(text, expected);
 }
 
+void sets_a_key_of_an_entry() {
+	const std::string text = "\"Games\"\n{\n\t\"tf\"\n\t{\n"
+	                         "\t\t\"Signatures\"\n\t\t{\n"
+	                         "\t\t\t\"Regenerate\"\n\t\t\t{\n"
+	                         "\t\t\t\t\"library\"  \"server\"\n"
+	                         "\t\t\t\t\"linux\"    \"@sym\" // the symbol\n"
+	                         "\t\t\t}\n\t\t}\n"
+	                         "\t\t\"Offsets\"\n\t\t{\n"
+	                         "\t\t\t\"Index\" { \"linux\" \"38\" }\n"
+	                         "\t\t\t\"Empty\"\n\t\t\t{\n\t\t\t}\n"
+	                         "\t\t}\n\t}\n}\n";
+	const GamedataFile file = GamedataFile::parse(text);
+	// A new key is the entry's last line, indented and spaced like its last key.
+	const std::string added = file.with_key(KeyedSection::Signatures, 0, "Regenerate", "windows", "\\x55\\x2A");
+	CHECK(added.find("\t\t\t\t\"linux\"    \"@sym\" // the symbol\n"
+	                 "\t\t\t\t\"windows\"    \"\\x55\\x2A\"\n\t\t\t}\n") != std::string::npos);
+	const GamedataFile reread = GamedataFile::parse(added);
+	CHECK_EQ(reread.signature_keys().back().key, std::string("windows"));
+	CHECK_EQ(reread.signature_keys().back().value, std::string("\\x55\\x2A"));
+	CHECK_EQ(reread.game_sections().size(), std::size_t{1});
+	CHECK_EQ(reread.game_sections().front().name, std::string("tf"));
+	CHECK_EQ(reread.entries().front().game_section, std::size_t{0});
+	// An existing value is replaced where it stands.
+	const std::string replaced = reread.with_key(KeyedSection::Signatures, 0, "Regenerate", "windows", "\\x56");
+	CHECK(replaced.find("\"windows\"    \"\\x56\"\n") != std::string::npos);
+	CHECK(replaced.find("x55") == std::string::npos);
+	// An entry on one line gets the key on a line of its own.
+	const std::string inline_entry = file.with_key(KeyedSection::Offsets, 0, "Index", "windows", "37");
+	CHECK(inline_entry.find("\"Index\" { \"linux\" \"38\" \n\t\t\t\"windows\" \"37\"\n\t\t\t}\n") != std::string::npos);
+	CHECK_EQ(GamedataFile::parse(inline_entry).entries().size(), std::size_t{2});
+	// An entry without keys: one tab past its closing brace.
+	const std::string empty_entry = file.with_key(KeyedSection::Offsets, 0, "Empty", "windows64", "4");
+	CHECK(empty_entry.find("\t\t\t{\n\t\t\t\t\"windows64\"\t\"4\"\n\t\t\t}\n") != std::string::npos);
+	CHECK_THROWS(file.with_key(KeyedSection::Offsets, 0, "Regenerate", "windows", "1"), GamedataError,
+	             "has no offset \"Regenerate\"");
+	CHECK_THROWS(file.with_key(KeyedSection::Signatures, 7, "Regenerate", "windows", "1"), GamedataError, "");
+}
+
+void tells_game_sections_of_one_name_apart() {
+	const GamedataFile file = GamedataFile::parse("\"Games\"\n{\n"
+	                                              "\t\"#default\"\n\t{\n"
+	                                              "\t\t\"#supported\" { \"engine\" \"bms\" \"game\" \"ship\" }\n"
+	                                              "\t\t\"Offsets\" { \"Index\" { \"windows\" \"13\" } }\n"
+	                                              "\t}\n"
+	                                              "\t\"#default\"\n\t{\n"
+	                                              "\t\t\"Offsets\" { \"Index\" { \"windows\" \"11\" } }\n"
+	                                              "\t\t\"Signatures\" { \"F\" { \"linux\" \"@f\" } }\n"
+	                                              "\t}\n}\n");
+	CHECK_EQ(file.game_sections().size(), std::size_t{2});
+	CHECK_EQ(file.game_sections()[0].supported.size(), std::size_t{1});
+	const SupportedSection &supported = file.game_sections()[0].supported.front();
+	CHECK_EQ(supported.keys.size(), std::size_t{2});
+	CHECK_EQ(supported.keys[1].second, std::string("ship"));
+	// Its end comes before the entry after it.
+	CHECK_EQ(file.text()[supported.end], '}');
+	CHECK(supported.end < file.entries()[0].at);
+	CHECK_EQ(file.text().substr(file.entries()[0].at, 2), std::string("13"));
+	CHECK_EQ(file.text().substr(file.signature_keys().front().at, 2), std::string("@f"));
+	CHECK(file.game_sections()[1].supported.empty());
+	CHECK_EQ(file.entries()[0].game_section, std::size_t{0});
+	CHECK_EQ(file.entries()[1].game_section, std::size_t{1});
+	CHECK_EQ(file.signature_keys().front().game_section, std::size_t{1});
+	// A key is set in the section asked for, not in the first of its name.
+	const std::string text = file.with_key(KeyedSection::Offsets, 1, "Index", "windows", "12");
+	CHECK(text.find("\"13\"") != std::string::npos);
+	CHECK(text.find("\"12\"") != std::string::npos);
+	CHECK(text.find("\"11\"") == std::string::npos);
+}
+
 void formats_values_like_the_old_ones() {
 	CHECK_EQ(format_like("72", 73), std::string("73"));
 	CHECK_EQ(format_like("0x48", 74), std::string("0x4a"));
@@ -311,6 +377,8 @@ int main() {
 	RUN_TEST(reads_keys_with_and_without_a_platform);
 	RUN_TEST(writes_a_key_of_one_platform_but_not_one_of_every_platform);
 	RUN_TEST(renders_keys_in_an_override_as_they_stand);
+	RUN_TEST(sets_a_key_of_an_entry);
+	RUN_TEST(tells_game_sections_of_one_name_apart);
 	RUN_TEST(formats_values_like_the_old_ones);
 	RUN_TEST(parses_values_like_their_readers);
 	RUN_TEST(parses_patch_bytes);
