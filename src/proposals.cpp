@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <tuple>
 
 #include "gamedata_recipes/classes.hpp"
 #include "gamedata_recipes/offsets.hpp"
@@ -294,6 +295,7 @@ struct NamedFunction {
 	std::string qualified;
 	std::string symbol;
 	std::size_t parameters = 0;
+	std::uint64_t address = 0;
 };
 
 std::size_t parameter_count(const std::string &parameters) {
@@ -324,8 +326,10 @@ FunctionsByName named_functions(const AnalyzedBinary &binary) {
 				continue;
 			}
 			const std::string qualified = readable.substr(0, open);
-			functions.emplace(qualified, NamedFunction{qualified, symbol,
-			                                           parameter_count(readable.substr(open + 1, close - open - 1))});
+			functions.emplace(qualified,
+			                  NamedFunction{qualified, symbol,
+			                                parameter_count(readable.substr(open + 1, close - open - 1)),
+			                                function.address});
 		}
 	}
 	return functions;
@@ -445,12 +449,42 @@ std::optional<MemberRecipe> accessor_recipe(const NamedFunction &accessor, Libra
 	return recipe.patterns.empty() ? std::nullopt : std::optional<MemberRecipe>(recipe);
 }
 
-// The accessor recipe that computes the file's value on the most of the
-// Linux platforms given (the first of them on a tie).
-std::optional<MemberRecipe> member_recipe_of(const ValueGroup &group, const std::vector<Platform> &platforms,
-                                             FunctionNames &names, StepReader &reader) {
-	std::optional<MemberRecipe> best;
-	std::set<std::string> tried;
+// A function of a Linux binary: its library, platform and address.
+using FunctionAt = std::tuple<Library, Platform, std::uint64_t>;
+
+// A function of a Linux binary by the symbol that names it.
+using SymbolOn = std::tuple<Library, Platform, std::string>;
+
+// The functions a symbol names in the Linux binary of a library and
+// platform; none without the binary.
+std::set<FunctionAt> functions_named(const SymbolOn &symbol, FunctionNames &names) {
+	const auto &[library, platform, name] = symbol;
+	const auto binary = names.of(library, platform);
+	if (!binary) {
+		return {};
+	}
+	std::set<FunctionAt> functions;
+	for (const Symbol &named : binary->first->binary.symbols_named(name)) {
+		functions.emplace(library, platform, named.address);
+	}
+	return functions;
+}
+
+// The member recipes a value still wants: each Linux platform of wanted
+// wants that many more readings, and the functions read_already names have
+// one already on their platform. The accessors are taken in the order of
+// the most platforms they compute the file's value on (in the order found
+// on a tie), each on the platforms that still want a reading and where it
+// reads no function taken or read already, under another symbol as well.
+std::vector<MemberRecipe> member_recipes_of(const ValueGroup &group, std::map<Platform, unsigned> wanted,
+                                            const std::set<SymbolOn> &read_already, FunctionNames &names,
+                                            StepReader &reader) {
+	std::vector<Platform> platforms;
+	for (const auto &[platform, count] : wanted) {
+		platforms.push_back(platform);
+	}
+	std::vector<MemberRecipe> candidates;
+	std::set<std::pair<Library, std::string>> tried;
 	for (const Platform platform : platforms) {
 		for (const Library library : {Library::Server, Library::Engine}) {
 			const auto binary = names.of(library, platform);
@@ -458,17 +492,80 @@ std::optional<MemberRecipe> member_recipe_of(const ValueGroup &group, const std:
 				continue;
 			}
 			for (const NamedFunction &accessor : accessors_of(group.name, *binary->first, *binary->second)) {
-				if (!tried.insert(library_key(library) + accessor.symbol).second) {
+				if (!tried.emplace(library, accessor.symbol).second) {
 					continue;
 				}
-				const auto recipe = accessor_recipe(accessor, library, group, platforms, reader);
-				if (recipe && (!best || recipe->patterns.size() > best->patterns.size())) {
-					best = recipe;
+				if (auto recipe = accessor_recipe(accessor, library, group, platforms, reader)) {
+					candidates.push_back(std::move(*recipe));
 				}
 			}
 		}
 	}
-	return best;
+	std::stable_sort(candidates.begin(), candidates.end(), [](const MemberRecipe &a, const MemberRecipe &b) {
+		return a.patterns.size() > b.patterns.size();
+	});
+	std::set<FunctionAt> taken;
+	for (const SymbolOn &symbol : read_already) {
+		taken.merge(functions_named(symbol, names));
+	}
+	std::vector<MemberRecipe> recipes;
+	for (MemberRecipe &candidate : candidates) {
+		std::set<FunctionAt> reads;
+		for (auto pattern = candidate.patterns.begin(); pattern != candidate.patterns.end();) {
+			std::set<FunctionAt> functions =
+			    functions_named({candidate.library, pattern->first, candidate.function}, names);
+			const bool reads_taken = std::any_of(functions.begin(), functions.end(),
+			                                     [&](const FunctionAt &function) { return taken.count(function); });
+			if (wanted[pattern->first] == 0 || reads_taken) {
+				pattern = candidate.patterns.erase(pattern);
+				continue;
+			}
+			reads.merge(functions);
+			++pattern;
+		}
+		if (candidate.patterns.empty()) {
+			continue;
+		}
+		for (const auto &[platform, pattern] : candidate.patterns) {
+			--wanted[platform];
+		}
+		taken.merge(reads);
+		recipes.push_back(std::move(candidate));
+	}
+	return recipes;
+}
+
+// How many more readings a member offset wants on each Linux platform it
+// has a value on, and the functions its recipes read there already: two
+// where it has no reading, one where its one reading reads a function.
+// None where it has two, or a vtable index.
+struct MemberWants {
+	std::map<Platform, unsigned> readings;
+	std::set<SymbolOn> read_already;
+};
+
+MemberWants member_wants(const ValueGroup &group, const std::vector<Recipe> &recipes,
+                         const std::set<Platform> &platforms) {
+	MemberWants wants;
+	for (const Platform platform : kLinuxPlatforms) {
+		if (platforms.count(platform) == 0 || !file_value(group, platform)) {
+			continue;
+		}
+		const PlatformRecipe *on_platform = recipe_for(recipes, group.name, group.game, platform);
+		if (on_platform == nullptr || on_platform->readings.empty()) {
+			wants.readings[platform] = 2;
+			continue;
+		}
+		const Step &first = on_platform->readings.front();
+		const auto *member = std::get_if<MemberStep>(&first.how);
+		if (on_platform->readings.size() != 1 || member == nullptr) {
+			continue;
+		}
+		wants.readings[platform] = 1;
+		// A Linux step names its function by its symbol.
+		wants.read_already.emplace(first.library, platform, std::get<std::string>(member->function.by));
+	}
+	return wants;
 }
 
 // The Linux tables of a member recipe: its platforms, unless it computes
@@ -551,14 +648,18 @@ Proposal propose_value(const ValueGroup &group, const std::vector<Recipe> &recip
 			}
 		}
 		proposal.linux_tables = computed == in_file ? std::set<Platform>{} : computed;
-	} else if (is_value && !lacking_linux.empty()) {
-		if ((proposal.member = member_recipe_of(group, lacking_linux, names, reader))) {
-			proposal.kind = Proposal::Kind::Member;
-			proposal.library = library_key(proposal.member->library);
-			for (const auto &[platform, pattern] : proposal.member->patterns) {
+	} else if (is_value) {
+		const MemberWants wants = member_wants(group, recipes, platforms);
+		proposal.members = member_recipes_of(group, wants.readings, wants.read_already, names, reader);
+		for (MemberRecipe &member : proposal.members) {
+			for (const auto &[platform, pattern] : member.patterns) {
 				proposal.provable.insert(platform);
 			}
-			proposal.linux_tables = member_linux_tables(*proposal.member, group);
+			member.linux_tables = member_linux_tables(member, group);
+		}
+		if (!proposal.members.empty()) {
+			proposal.kind = Proposal::Kind::Member;
+			proposal.library = library_key(proposal.members.front().library);
 		}
 	}
 	for (const Platform platform : lacking_linux) {
@@ -597,16 +698,26 @@ std::string quoted(const std::string &text) {
 	return "\"" + text + "\"";
 }
 
+// The comment that says to add the tables that follow to the recipe the
+// name has already.
+std::string has_recipe_lines(const Proposal &proposal, std::size_t tables) {
+	return "# " + proposal.title + ": its name has a recipe already. Add " +
+	       (tables == 1 ? "this as another table" : "these as more tables") + " of it\n" +
+	       "# (write every table of the name as [[" + quoted(proposal.name) + "]]):\n";
+}
+
+// The name line of a new table.
+std::string table_name_line(const Proposal &proposal) {
+	const bool in_array = proposal.name_has_recipe || proposal.shares_name;
+	return (in_array ? "[[" + quoted(proposal.name) + "]]" : "[" + quoted(proposal.name) + "]") + "\n";
+}
+
 // The head of the new table: a comment and the table's name.
 std::string table_head(const Proposal &proposal, const std::string &what) {
-	if (!proposal.name_has_recipe) {
-		const std::string table = proposal.shares_name ? "[[" + quoted(proposal.name) + "]]"
-		                                               : "[" + quoted(proposal.name) + "]";
-		return "# " + what + ".\n" + table + "\n";
+	if (proposal.name_has_recipe) {
+		return has_recipe_lines(proposal, 1) + table_name_line(proposal);
 	}
-	return "# " + proposal.title + ": its name has a recipe already. Add this as another table of it\n" +
-	       "# (write every table of the name as [[" + quoted(proposal.name) + "]]):\n[[" + quoted(proposal.name) +
-	       "]]\n";
+	return "# " + what + ".\n" + table_name_line(proposal);
 }
 
 // "<platform> = " with the key padded like the table's other keys.
@@ -670,20 +781,32 @@ std::string literal(const std::string &pattern) {
 	return "'" + pattern + "'";
 }
 
-std::string member_text(const Proposal &proposal) {
-	const MemberRecipe &recipe = *proposal.member;
+// The table of one member recipe, without the empty line after it.
+std::string member_table(const Proposal &proposal, const MemberRecipe &recipe) {
 	const std::string what =
 	    demangled(recipe.function) + (recipe.is_setter ? " stores its argument into it" : " returns it");
-	std::string text = unprovable_lines(proposal) + table_head(proposal, what) + games_line(proposal) +
-	                   "library   = " + quoted(proposal.library) + "\n" + "function  = " + quoted(recipe.function) +
-	                   "\n";
-	if (proposal.linux_tables.empty()) {
-		return text + "pattern   = " + literal(recipe.patterns.begin()->second) + "\n\n";
+	std::string text = "# " + what + ".\n" + table_name_line(proposal) + games_line(proposal) + "library   = " +
+	                   quoted(library_key(recipe.library)) + "\n" + "function  = " + quoted(recipe.function) + "\n";
+	if (recipe.linux_tables.empty()) {
+		return text + "pattern   = " + literal(recipe.patterns.begin()->second) + "\n";
 	}
 	for (const auto &[platform, pattern] : recipe.patterns) {
 		text += platform_key_column(platform) + "{ pattern = " + literal(pattern) + " }\n";
 	}
-	return text + "\n";
+	return text;
+}
+
+// The tables of a member's recipes, each with the accessor it reads, after
+// the comment that says to add them to the name's recipe, if it has one.
+std::string member_text(const Proposal &proposal) {
+	std::string text = unprovable_lines(proposal);
+	if (proposal.name_has_recipe) {
+		text += has_recipe_lines(proposal, proposal.members.size());
+	}
+	for (const MemberRecipe &recipe : proposal.members) {
+		text += member_table(proposal, recipe) + "\n";
+	}
+	return text;
 }
 
 } // namespace
@@ -731,12 +854,19 @@ std::vector<Proposal> propose_recipes(const GamedataFile &gamedata, const std::v
 	}
 	std::map<std::string, unsigned> tables_per_name;
 	for (const Proposal &proposal : proposals) {
-		tables_per_name[proposal.name] += proposal.provable.empty() ? 0 : 1;
+		tables_per_name[proposal.name] += static_cast<unsigned>(table_count(proposal));
 	}
 	for (Proposal &proposal : proposals) {
 		proposal.shares_name = tables_per_name[proposal.name] > 1;
 	}
 	return proposals;
+}
+
+std::size_t table_count(const Proposal &proposal) {
+	if (proposal.provable.empty()) {
+		return 0;
+	}
+	return proposal.kind == Proposal::Kind::Member ? proposal.members.size() : 1;
 }
 
 std::string proposal_text(const Proposal &proposal) {

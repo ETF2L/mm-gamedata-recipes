@@ -93,9 +93,10 @@ The user names what they need ("the offset of `m_bRegenerating` in `CTFPlayer`",
    - **a vtable index**: the method's own symbol in an `in vtable` line of `xrefs`, for the class the user named. The
      tool counts the slots; nothing to doubt.
    - **a member offset**: a getter or setter named after the member that does nothing else (`IsRegenerating`
-     returning `movzx eax, byte ptr [...]`), **and** a second recipe in another function that computes the same
-     number ([recipes.md](recipes.md), "Two recipes for one value"). Without both, report what you found and leave
-     the placeholder out of the file.
+     returning `movzx eax, byte ptr [...]`). Without one, report what you found and leave the placeholder out of
+     the file. As for every value, add a second recipe in another function that computes the same number when one
+     shows the member ([recipes.md](recipes.md), "Two recipes for one value"); without one, the getter's recipe is
+     enough.
    - **a patch or an address**: the user must tell you which instruction and what the patch does; you find it by its
      landmarks ([mempatches-and-addresses.md](mempatches-and-addresses.md)) and must be able to say the landmark
      sentence. If the user cannot say which instruction, do not choose one.

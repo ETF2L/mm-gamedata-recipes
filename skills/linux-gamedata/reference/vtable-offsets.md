@@ -133,6 +133,9 @@ linux64 = { vtable = "CExampleBase", method = "_ZN12CExampleBase6MethodEv" }
 
 If no line has it, report the `linux64` value (SKILL.md, step 4).
 
+A vtable offset gets one recipe, unlike the other kinds: the tool counts the slots of the method's own symbol, so a
+second recipe would count the same slots again ([recipes.md](recipes.md), "Two recipes for one value").
+
 ## When it fails
 
 | Detail | Do |

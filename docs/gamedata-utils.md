@@ -116,7 +116,8 @@ pattern   = '^mov [er]ax, \[(?!e[bs]p)\w+\+(0x[0-9a-f]+)\]\n(?:pop ebp\n)?ret$'
 
 The output is recipe text: paste it into `<name>.recipes.toml` (or redirect it there for a file without recipes),
 then run `gamedata-check`. For every value of the file that no recipe computes yet, on each platform the server
-folder has binaries for, it prints one of two things:
+folder has binaries for, it prints one of two things (and for a member offset with one reading, a second table when
+it can prove one):
 
 | Output | Meaning |
 |---|---|
@@ -139,18 +140,23 @@ What it can prove:
   class it inherits from, has a getter `Get<Name>`, `Is<Name>` or `<Name>` without parameters, or a setter
   `Set<Name>` with one, of the plain shape: the getter returns the member (`mov eax, [eax+0xc4]` / `ret`), the setter
   stores its argument into it. The table is a [member recipe](recipes.md#member-recipes) with the pattern for that
-  shape, per platform when the two differ.
+  shape, per platform when the two differ. When two accessors of different functions prove the value (a getter and
+  a setter, or one in the class and one in a class it inherits from), it writes a table for each, so that each
+  platform has two readings that must agree, see
+  [Several recipes for one value](recipes.md#several-recipes-for-one-value). A member offset whose recipe reads it
+  once, from a function, gets a table of another accessor when there is one.
 
 Linux values are proposed only when the recipe computes the value the file has, the way `gamedata-check` computes
 it. Other member offsets, offsets that count from a base class part, and the places of patches and addresses need a
 recipe with a pattern from you.
 
-When a name has a recipe already, `propose` writes the new recipe as another table of it: write every table of the
-name as `[["<name>"]]`, see [Several recipes for one value](recipes.md#several-recipes-for-one-value). So does it when
-it proposes two tables of one name itself (a signature and an offset named alike). A new recipe gets a `games` line
-when the entry is not in the `"tf"` section, or when another section the check reads has a value of the same name,
-and the name has no recipe yet. Every table `propose` writes computes, in `gamedata-check`, the value it was proven
-for. In a file without `linux64` values, the `linux` symbol or index is the reference for `windows64` as well.
+When a name has a recipe already, `propose` writes the new recipe as another table of it, after one comment that says so
+(a member offset's tables keep the comment that names their accessor): write every table of the name as `[["<name>"]]`,
+see [Several recipes for one value](recipes.md#several-recipes-for-one-value). So does it when it proposes two tables of
+one name itself (a signature and an offset named alike, or two accessors of a member). A new recipe gets a `games` line
+when the entry is not in the `"tf"` section, or when another section the check reads has a value of the same name, and
+the name has no recipe yet. Every table `propose` writes computes, in `gamedata-check`, the value it was proven for. In
+a file without `linux64` values, the `linux` symbol or index is the reference for `windows64` as well.
 
 A platform the server folder has no binary for is left out, and the line before the count names it:
 

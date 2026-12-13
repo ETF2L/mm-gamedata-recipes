@@ -339,6 +339,12 @@ failed   linux    tf       CFrameSnapshotEntry::m_pPackedData: the recipes disag
 update that changes one function so that its pattern now finds the wrong number is caught by the other recipe. A
 silent wrong value becomes a loud failure.
 
+**Write two where you can.** When a second function shows the same value, give the value a second recipe that reads
+it there; when none does, one recipe is fine. This holds for member offsets, sizes and the Windows values of a
+recipe alike. For a memory patch or an address, the second recipe finds the same place in the same function by
+another landmark: it catches a pattern that lands on the wrong instruction. A [vtable recipe](#vtable-recipes) needs
+no second one: it counts the slots of the method's own symbol, so a second would count the same slots again.
+
 Each table of the array is a complete recipe with its own keys and its own platform subtables.
 
 ## Values without a recipe, recipes without a value

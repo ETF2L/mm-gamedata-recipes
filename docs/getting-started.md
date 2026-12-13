@@ -184,6 +184,10 @@ differs  linux    tf       CBaseClient::m_NetChannel: 192 -> 196
 
 The recipe works, and it found a stale value: the file says 192, the binary says 196 (`0xc4`).
 
+When another function shows the same member, add a second recipe that reads it there: write each table as
+`[["CBaseClient::m_NetChannel"]]`, and the check fails when the two disagree instead of trusting one pattern. See
+[Several recipes for one value](recipes.md#several-recipes-for-one-value).
+
 [Disassembly and patterns](patterns.md) explains the listing format and how to write patterns that survive updates.
 
 ## Step 5: Update the file

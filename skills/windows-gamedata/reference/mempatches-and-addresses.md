@@ -187,6 +187,17 @@ The value must be the one you expected in step 3 or 4. What `failed` says, and w
 | `the verify bytes are not there` | Your `"verify"` bytes are not the first bytes of the instruction the recipe found. Take them from the bytes column of that line. |
 | `the patch ends inside an instruction` | Your `"patch"` is shorter or longer than the instruction. Count the bytes column. |
 
+## A second recipe
+
+When the Windows place has a second landmark, one the first pattern does not use (a named call or a text before it
+and another after it), write a second recipe that finds the same instruction by that landmark: another table of the
+name with the same `function` (or `text`, `via`) and `value` in its Windows tables, and a pattern on the other
+landmark. Both must give the same place; an update that moves one landmark away then fails loudly instead of
+patching the wrong instruction. If the name's recipe has Linux keys of its own, the second table has none: it names
+the function inside its Windows tables, so it leaves the Linux values alone. Write every table of the name as
+`[["<name>"]]`, each with a comment that says its landmark. When the place has only one landmark, keep one recipe and
+say so in the report.
+
 In your report, give the landmark sentence for each place:
 
 > `...::nopMsg` windows offset 1A7h: `call [Msg]` right after the text ` -> %s '%s'\n` is pushed, as on Linux

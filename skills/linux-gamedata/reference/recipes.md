@@ -108,6 +108,19 @@ All recipes must compute the same number, or the value fails. Two functions rare
 so a second recipe turns a silently wrong number into a loud failure. When a name has a recipe already and you add
 one, turn every table of that name into `[["<name>"]]`.
 
+**Write two where you can, one where you cannot.** Every value except a vtable offset gets a second recipe when a
+second function shows it:
+
+| The value | The second recipe |
+|---|---|
+| a member offset | reads the member in another function (the page's step 1 lists the candidates) |
+| a size | reads the stride in another loop or index computation |
+| a patch or an address | finds the same place in the same function by another landmark (both must find their place in that function) |
+| a vtable offset | none: the tool counts the slots of the method's own symbol; a second recipe would count the same |
+
+A second recipe that reads the same function with another pattern is no second recipe: one change of that function
+breaks both. When nothing else shows the value, keep one recipe and say so in the report.
+
 ## Writing a pattern
 
 The pattern is a regular expression over the listing that `gamedata-check --disassemble` prints, **without the

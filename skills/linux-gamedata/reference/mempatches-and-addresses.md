@@ -180,6 +180,15 @@ ok       linux64  tf       Addresses/CHLTVServer::m_DemoRecorder: 11
 When the `"read"` points at the start of an instruction rather than at a number inside one, use `value = "position"`
 as for a patch. Only the first `"read"` or `"offset"` is computed; later ones count from what it read.
 
+## A second recipe
+
+When the place has a second landmark, one the first pattern does not use (a named call before it and another after
+it, a named global next to it), write a second recipe that finds the same instruction by that landmark
+([recipes.md](recipes.md), "Two recipes for one value"). It must read the same function with the same `value`;
+both must give the same place. An update that moves the first landmark away from the place then fails loudly instead
+of patching the wrong instruction. Write both tables as `[["<name>"]]`, each with its own comment that says its
+landmark. When the place has only one landmark, keep one recipe and say so in the report.
+
 ## When it fails
 
 | Detail | Do |

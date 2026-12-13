@@ -72,7 +72,7 @@ It prints recipe text. For every value that has no recipe yet, Linux and Windows
 | A table, starting with `["<name>"]` or `[["<name>"]]` | Copy it into `<name>.recipes.toml` exactly as printed, with the comment line above it. If the file does not exist, create it. Tables of one name in double brackets belong together; copy them all. |
 | `# <name>, <platforms>: no recipe. <why>` naming `windows` or `windows64` | Put it on your list for step 3. The text after "no recipe." says what stands in the way. |
 | `# <name>, <platforms>: no recipe. <why>` naming only `linux` or `linux64` | A Linux value without a recipe. Not your work: leave it (the linux-gamedata skill handles it). |
-| `# ...: its name has a recipe already. Add this as another table of it`, followed by a `[["<name>"]]` table | The name has a recipe already. Turn every table of that name into `[["<name>"]]` and add the printed table after them. |
+| `# ...: its name has a recipe already. Add this as another table of it` (or `Add these as more tables of it`), followed by one or more `[["<name>"]]` tables | The name has a recipe already. Turn every table of that name into `[["<name>"]]` and add the printed tables after them, each with its comment line. |
 | `# No binaries for windows and windows64 in <dir>: ...` | The folder lacks the Windows binaries. Fetch them (see above) and run it again. |
 
 The tables may compute Linux values too (a vtable index, a getter); they are proven against the file's Linux values,
@@ -99,6 +99,12 @@ Take them one at a time. Which page to follow depends on the section of the entr
 | a plain name whose value is where a member is in an object (`m_...`) | a member offset | [member-offsets.md](reference/member-offsets.md) |
 | `MemPatches/...` | a patch | [mempatches-and-addresses.md](reference/mempatches-and-addresses.md) |
 | `Addresses/...` | an address | [mempatches-and-addresses.md](reference/mempatches-and-addresses.md) |
+
+**Two recipes where you can.** A member offset gets a second recipe when a second Linux function that uses the
+member has a Windows counterpart you can read the number in; a patch or an address, when the place has a second
+landmark in the same function. The page of the entry's kind says how. When there is none, one recipe is fine. A
+signature and a vtable offset get one: a name has one signature per platform (a second is an error), and a vtable
+index is counted from the method's own slot, which a second recipe would count again.
 
 All of them need you to read a little disassembly. [reading-assembly.md](reference/reading-assembly.md) is the cheat
 sheet; read it once before your first manual entry. Each page ends in a recipe; [recipes.md](reference/recipes.md)
@@ -151,7 +157,9 @@ Tell the user, in this order:
 
 1. How many Windows values the recipes compute and `gamedata-check` reports `ok`, per platform.
 2. What you could not write a recipe for, and why (the `no recipe` comment and how far you got).
-3. Anything about the Linux side you noticed (a Linux value that `differs`).
+3. Member offsets, patches and addresses that have one Windows recipe, because no second function (or landmark)
+   shows them.
+4. Anything about the Linux side you noticed (a Linux value that `differs`).
 
 ## Things that go wrong
 

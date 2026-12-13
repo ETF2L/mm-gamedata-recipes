@@ -73,6 +73,21 @@ result     strong: sub_10083270 is the Windows function
 You need a `strong` result, or a weak one you confirmed ([signatures.md](signatures.md)). Without the right
 function, there is no value.
 
+**Look at the evidence lines.** A line `vtable of <class> at +N` means Windows enters the function with `ecx`
+(`rcx`) pointing N bytes into the object, at the part of the base class that first declared the function:
+
+```
+$ gamedata-utils find <dir> engine windows _ZNK11CBaseClient13GetPlayerSlotEv
+candidate  sub_10047510  strong
+           - vtable of CBaseClient at +4: Linux index 15, Windows index 14
+```
+
+For an ordinary member offset (counted from the start of the object, like the file's Linux value), the number in
+that function's listing is then N too small: `mov eax, [ecx+0x8]` here is offset 12. The recipe needs `add = N`
+(`add = 4`; on `windows64` the N of its own `find`). Evidence lines without `at +N` (`vtable of CGameClient: ...`,
+callers and callees) mean `ecx` points to the start of the object: nothing to add. The offsets of the next section
+are the exception.
+
 ## Step 3: read the Windows number
 
 ```
@@ -147,3 +162,38 @@ written  windows  tf       CBaseClient::m_NetChannel: 192
 
 If it says the pattern matches 0 or 2 times, adjust the pattern to the listing: anchor it on what stands next to
 the instruction (the `ret` after it, a named call before it), never on addresses or `sub_...`.
+
+## A second recipe
+
+Once the first Windows recipe is `ok`, look for a second Linux function that uses the member and has a Windows
+counterpart, and read the number there too. Two readings that must agree turn an update that makes one pattern find
+a wrong number into a `failed` line instead of a wrong value on servers.
+
+- If the entry's recipe has two Linux tables already (`[["<name>"]]`, each with its own `function`), give each its
+  own `windows` and `windows64` tables, by steps 2 to 4 for its function.
+- Otherwise take the next function of step 1 (another accessor, another function that shows the Linux value) and run
+  steps 2 to 4 for it. Write it as a table of its own that reads Windows only: the function goes into the Windows
+  tables, and the table has no `function` or `pattern` of its own, so it leaves the Linux values alone. Turn every
+  table of the name into `[["<name>"]]`:
+
+```toml
+[["CBaseClient::m_NetChannel"]]
+# GetNetChannel returns it.
+library   = "engine"
+function  = "_ZN11CBaseClient13GetNetChannelEv"
+pattern   = '^mov [er]ax, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
+windows   = { pattern = '^mov eax, \[ecx\+(0x[0-9a-f]+)\]\nret$' }
+windows64 = { pattern = '^mov rax, \[rcx\+(0x[0-9a-f]+)\]\nret$' }
+
+[["CBaseClient::m_NetChannel"]]
+# <the second function> <what it does with the member>.
+library   = "engine"
+windows   = { function = "<the second Linux symbol>", pattern = '<the pattern over its Windows listing>' }
+windows64 = { function = "<the second Linux symbol>", pattern = '<the pattern over its Windows64 listing>' }
+```
+
+Both must give the same number in `gamedata-check`. **Never change a recipe, or give it an `add`, to make the two
+agree.** Every `add` needs its own reason from step 2's evidence lines. When the two disagree, one of them is read
+wrong: check both against step 2 ("Look at the evidence lines"). If you cannot tell which, you have no value: report
+the entry. When no second function has a `strong` counterpart (or a `text` or `via` that names it), keep the one
+recipe and name the entry in the report as having one recipe.

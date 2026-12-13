@@ -113,3 +113,6 @@ you. Do this:
 
 `gamedata-check <dir> <file>` says `ok` for an index its recipe computes, `differs  ... 40 -> 37` for a wrong one
 and `missing` for one the file lacks; `--write` corrects both. A vtable index without a recipe is not checked.
+
+A vtable index gets one recipe: the Windows index is translated from the method's own Linux slot, so a second recipe
+would count the same slots again.

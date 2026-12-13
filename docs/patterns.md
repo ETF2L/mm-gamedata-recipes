@@ -160,8 +160,9 @@ unrelated code after an update.
 **Prefer exactly one match.** Leave out `nth` when you can. A pattern that must match once fails loudly when it
 becomes ambiguous; `nth = 2` silently follows whatever comes second.
 
-**Add a second recipe for important values.** Two recipes that read the same member in different functions protect
-each other, see [Several recipes for one value](recipes.md#several-recipes-for-one-value).
+**Add a second recipe wherever you can.** Two recipes that read the same member in different functions protect
+each other, see [Several recipes for one value](recipes.md#several-recipes-for-one-value). When only one function
+shows the value, one recipe is fine.
 
 **Test against older builds.** If you can get binaries of earlier builds, run `gamedata-check` against each. A pattern
 that worked across the last few updates is likely to survive the next one. Older builds can be downloaded with

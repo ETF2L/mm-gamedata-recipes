@@ -74,6 +74,9 @@ written  windows  tf       Signatures/CBaseClient::GetNetChannel: \x8B\x81\xC0\x
 
 Never type, shorten, extend or edit a signature by hand.
 
+A signature gets one recipe: a name has one signature per platform, and a second signature table of the name is an
+error.
+
 ## When the result is weak
 
 The tool lists up to five candidates. You decide by comparing each with the Linux function. Work through this

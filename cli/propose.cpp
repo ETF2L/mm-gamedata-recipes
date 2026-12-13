@@ -46,7 +46,7 @@ int propose(ServerBinaries &binaries, const std::string &server_dir, const std::
 	unsigned manual = 0;
 	for (const Proposal &proposal : propose_recipes(gamedata, recipes, binaries, platforms)) {
 		std::fputs(proposal_text(proposal).c_str(), stdout);
-		proposed += proposal.provable.empty() ? 0 : 1;
+		proposed += static_cast<unsigned>(table_count(proposal));
 		manual += static_cast<unsigned>(proposal.unprovable.size());
 	}
 	if (const std::string missing = missing_platforms(platforms); !missing.empty()) {

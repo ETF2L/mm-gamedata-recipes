@@ -72,18 +72,20 @@ In the commands below, `<dir>` is the server folder and `<file>` the gamedata fi
 gamedata-utils propose <dir> <file>
 ```
 
-It prints recipe text. For every value that has no recipe yet, you get one of these:
+It prints recipe text. For every value that has no recipe yet (and for a member offset whose recipe reads it in one
+function, when it can prove a second), you get one of these:
 
 | Output | What you do |
 |---|---|
 | A table, starting with `["<name>"]` or `[["<name>"]]` | Copy it into `<name>.recipes.toml` exactly as printed, with the comment line above it (and its `games` line, if it has one). If the file does not exist, create it. Tables of one name in double brackets belong together; copy them all. |
 | `# <name>, <platforms>: no recipe. <why>` naming `linux` or `linux64` | Put it on your list for step 2. A name shown as `MemPatches/<name>`, `Addresses/<name>` or `Keys/<name>` is that section's entry `<name>`: the recipe's table is `["<name>"]`, without the prefix. |
 | `# <name>, <platforms>: no recipe. <why>` naming only `windows` or `windows64` | A Windows value. Not your work: leave it. |
-| `# ...: its name has a recipe already. Add this as another table of it`, followed by a `[["<name>"]]` table | Turn every table of that name into `[["<name>"]]` and add the printed table after them. |
+| `# ...: its name has a recipe already. Add this as another table of it` (or `Add these as more tables of it`), followed by one or more `[["<name>"]]` tables | Turn every table of that name into `[["<name>"]]` and add the printed tables after them, each with its comment line. |
 | `# No binaries for windows and windows64 in <dir>: ...` | Your folder has only the Linux binaries. That is fine. |
 
 The tool proposes vtable indices and member offsets that a plain getter or setter named after the member shows, and
-only when the recipe computes the number the file has: its tables are proven. Then run:
+only when the recipe computes the number the file has: its tables are proven. When a getter and a setter both show
+the member, it prints a table for each: copy both. Then run:
 
 ```
 gamedata-check <dir> <file>
@@ -114,6 +116,12 @@ Take them one at a time. Which page to follow depends on the value:
 | the size of an array element (`CFrameSnapshotEntry::size`) | a size | [member-offsets.md](reference/member-offsets.md), "The size of an array element" |
 | anything else (the plugin's own constant like `"ServerBits"`, a number the comments call the plugin's own) | unknown | Write no recipe. Put it in the report. |
 | a value the file does not have, which the user asked for (a `linux64` value, a new entry) | a new value | [new-values.md](reference/new-values.md) |
+
+**Two recipes where you can.** Every value except a vtable offset gets a second recipe when a second function shows
+it; for a patch or an address, a second landmark in the same function. The page of the value's kind says where to
+look. When there is none, one recipe is fine. A vtable offset gets one recipe: the tool counts the slots of the
+method's own symbol, and a second recipe would count the same slots again. A value that the tool's table already
+covers gets your second recipe too, when you find one.
 
 Read only the pages you need:
 
@@ -223,6 +231,7 @@ Tell the user, in this order:
 1. How many Linux values the recipes prove (`ok`), per platform.
 2. What you could not write a recipe for, and why (how far you got).
 3. Values whose recipe computes another number than the file, with both numbers and the proof (step 4).
+4. Values other than vtable offsets that have one recipe, because no second function (or landmark) shows them.
 
 ## After a game update
 

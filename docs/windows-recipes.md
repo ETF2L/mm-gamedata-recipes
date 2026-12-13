@@ -163,6 +163,11 @@ What differs from Linux code:
 
 `value`, `add` and `nth` work as on Linux.
 
+**A second reading.** As on Linux, give a Windows value a second recipe when a second function shows it: another
+table of the [array](recipes.md#several-recipes-for-one-value), whose `function` is another Linux function that uses
+the member and whose `windows` and `windows64` tables read the number in that function's counterpart. Both tables'
+Windows readings must agree. When no second function has a counterpart the tool can prove, one recipe is fine.
+
 ## Memory patches and addresses
 
 The value of a `"MemPatches"` or `"Addresses"` entry counts from where the entry's signature matches. A Windows

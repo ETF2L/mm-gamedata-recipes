@@ -76,6 +76,34 @@ the braces) or, when it gets long, as a table of its own as above: `["<name>".wi
 The Windows section of the entry must already be in the gamedata file (with `"verify"` and `"patch"` for a patch);
 the recipe computes its `"offset"` or first `"read"`.
 
+## Two recipes for one value
+
+A member offset, a patch or an address can have several recipes: write the name in double brackets, once per
+table. All must compute the same value, or the value fails, so an update that makes one pattern find a wrong number
+fails loudly instead. Give a value a second recipe when a second function shows it (a member offset) or a second
+landmark finds the same place in the same function (a patch or an address); when there is none, one is fine. The
+pages of the kinds say how. A signature and a vtable index get one recipe.
+
+```toml
+[["CBaseClient::m_NetChannel"]]
+# GetNetChannel returns it.
+library   = "engine"
+function  = "_ZN11CBaseClient13GetNetChannelEv"
+pattern   = '^mov [er]ax, \[(?!ebp)\w+\+(0x[0-9a-f]+)\]\nret$'
+windows   = { pattern = '^mov eax, \[ecx\+(0x[0-9a-f]+)\]\nret$' }
+
+[["CBaseClient::m_NetChannel"]]
+# The second function, Windows only.
+library   = "engine"
+
+["CBaseClient::m_NetChannel".windows]
+function  = "<the second Linux symbol>"
+pattern   = '<the pattern over its Windows listing>'
+```
+
+A table without its own `function` and `pattern` reads Windows only and leaves the Linux values alone. A
+`["<name>".windows]` header after a `[["<name>"]]` table belongs to that table.
+
 ## Writing a pattern
 
 The pattern is a regular expression over the Windows listing that `gamedata-utils disassemble` prints (the text

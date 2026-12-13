@@ -16,8 +16,9 @@ that reads or writes it. The file's number tells you which instruction that is; 
 instruction on every build.
 
 `gamedata-utils propose` (SKILL.md, step 1) writes the recipe by itself when the class has a plain getter or setter
-named after the member (`m_NetChannel`: `GetNetChannel`) that returns or stores it. You get here when it has none,
-when the getter does more than that, or when the offset counts from a base class part.
+named after the member (`m_NetChannel`: `GetNetChannel`) that returns or stores it, and a second one when a second
+accessor does the same. You get here when it has none, when the getter does more than that, when the offset counts
+from a base class part, or for a second recipe ("A second recipe" below).
 
 ## Step 1: which function shows the member?
 
@@ -202,7 +203,8 @@ function = "_ZN21CFrameSnapshotManager19CreateEmptySnapshotEiij"
 pattern  = '^mov (?:dword|qword) ptr \[\w+\], 0x0\nadd \w+, (0x[0-9a-f]+)$'
 ```
 
-If no loop moves a pointer by the file's number, report the entry.
+If no loop moves a pointer by the file's number, report the entry. If a second loop over the elements moves its
+pointer by the same number (where the array is copied or freed), give it a second recipe ("A second recipe" below).
 
 ## A member of a member
 
@@ -211,9 +213,17 @@ that value (`GetNumRecipients`) over the vector's offset with an `add`.
 
 ## A second recipe
 
-When another function shows the same member (step 1 found several), add it as a second recipe
-([recipes.md](recipes.md), "Two recipes for one value"). Both must compute the same number. It costs a few minutes
-and catches the update that changes one of the two functions so that its pattern finds a wrong number.
+Once the first recipe is `ok`, look for a second function that shows the member, and give it a second recipe
+([recipes.md](recipes.md), "Two recipes for one value"). This also holds when the first recipe came from
+`gamedata-utils propose`. Where to look:
+
+1. the other accessors of step 1, item 2 (a setter next to the getter, the accessor of a base class);
+2. the other functions of step 1, item 3, that use the number: run the search if you have not, and take the next
+   function that passes the checks of step 1 ("Accept the function only if").
+
+Prove it like the first (steps 1 to 3); both must compute the same number. When no other function passes, keep the
+one recipe and name the value in the report as having one recipe. A second recipe costs a few minutes and catches
+the update that changes one of the two functions so that its pattern finds a wrong number.
 
 ## Distances to a base class part
 
