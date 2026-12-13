@@ -20,16 +20,17 @@ the [README](README.md).
 | Path | Content |
 |---|---|
 | `include/gamedata_recipes/`, `src/` | The `gamedata_recipes` library: one header and one source file per module |
-| `cli/` | `gamedata-check`: `main.cpp` and the report it prints (`report.cpp`). `gamedata-windows`: `windows_main.cpp` and its `propose` command (`windows_gamedata.cpp`). Both: the arguments they share, libraries, platforms, binaries and functions (`arguments.cpp`) |
+| `cli/` | `gamedata-check`: `main.cpp` and the report it prints (`report.cpp`). `gamedata-utils`: `utils_main.cpp` and its `propose` command (`propose.cpp`). Both: the arguments they share, libraries, platforms, binaries and functions (`arguments.cpp`) |
 | `plugin/` | The Metamod:Source plugin and its build and install rules |
 | `action.yml`, `action/` | The GitHub Action and the bash scripts its steps run |
 | `tests/` | C++ test programs, one per library module except `elf`, plus `instruction_test` for the internal instruction module, and `arguments_test` and `report_test` for the command line tools |
 | `tests/action/` | Bash tests of the action's scripts |
-| `scripts/build-release.sh` | Builds `gamedata-check` and `gamedata-windows` as releases ship them |
+| `scripts/build-release.sh` | Builds `gamedata-check` and `gamedata-utils` as releases ship them |
 | `scripts/build-plugin-release.sh` | Builds the plugin archive as releases ship it |
 | `scripts/fetch-binaries.sh` | Downloads the Linux and Windows server binaries of the current build, or of an older one, for Windows recipes |
 | `scripts/check-builds.sh` | Checks gamedata files against the binaries of several builds, to test recipes against older versions of the game |
-| `skills/windows-gamedata/` | A skill for AI models: the procedure for the Windows side of a gamedata file, which writes recipes with `gamedata-windows` as the workbench and `gamedata-check` as the gate |
+| `skills/linux-gamedata/` | A skill for AI models: the procedure for recipes that prove, repair or add the Linux values of a gamedata file, with `gamedata-check` as the gate and `gamedata-utils` to read Linux binaries |
+| `skills/windows-gamedata/` | A skill for AI models: the procedure for the Windows side of a gamedata file, which writes recipes with `gamedata-utils` as the workbench and `gamedata-check` as the gate |
 | `examples/` | Recipe files for public gamedata files and a workflow for the action |
 | `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) |
 
@@ -48,6 +49,7 @@ The library's modules, roughly in the order data flows through them:
 | `offsets` | The evaluation of a value on all four platforms: selecting the entries recipes compute, validating recipes, combining readings, placing patches and addresses; reading steps from the Linux binaries |
 | `check` | Reading a gamedata file and its recipes and checking its Linux values, shared by the tool and the plugin |
 | `overrides` | The plugin's override files in `custom/` |
+| `proposals` | The Linux and Windows recipes a file lacks and which of them the tools can prove, for `gamedata-utils propose`, with their recipe text |
 
 The modules for Windows values, which read Windows binaries next to the Linux ones. The plugin does not use them:
 
@@ -65,7 +67,6 @@ The modules for Windows values, which read Windows binaries next to the Linux on
 | `server_binaries` | The binaries of a server's four platforms, each read once and shared, analyzed only when a Windows recipe or a command needs it |
 | `windows_recipes` | Evaluating the Windows steps of recipes: naming a function, the Windows listing patterns match, vtable indices, signatures |
 | `windows_check` | Checking the Windows values of a gamedata file against its recipes and what to write, for `gamedata-check`; reading steps from the Windows binaries for `offsets` |
-| `windows_proposals` | The Windows recipes a file lacks and which of them the tools can prove, for `gamedata-windows propose`, with their recipe text |
 | `check_file` | `gamedata-check`'s check of one file on all four platforms: the report's lines, and writing what differs or is missing |
 
 Internal to `src/`, so that Zydis stays out of the public headers: `instruction` decodes the instructions of a binary
@@ -84,18 +85,18 @@ dependencies are downloaded by CMake's FetchContent as release tarballs, each pi
 | [toml++](https://github.com/marzer/tomlplusplus) | 3.4.0 | reading recipe files |
 | [PCRE2](https://github.com/PCRE2Project/pcre2) | 10.49 | matching patterns |
 
-Build the library, `gamedata-check` and `gamedata-windows`:
+Build the library, `gamedata-check` and `gamedata-utils`:
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-The tools are then at `build/gamedata-check` and `build/gamedata-windows`. Ninja is optional; leave out `-G Ninja` to use Make.
+The tools are then at `build/gamedata-check` and `build/gamedata-utils`. Ninja is optional; leave out `-G Ninja` to use Make.
 
 | CMake option | Default | Effect |
 |---|---|---|
-| `GDR_BUILD_CLI` | `ON` | Build `gamedata-check` and `gamedata-windows` |
+| `GDR_BUILD_CLI` | `ON` | Build `gamedata-check` and `gamedata-utils` |
 | `GDR_BUILD_PLUGIN` | `OFF` | Build the Metamod:Source plugin. Needs `MMS_PATH` |
 | `GDR_BUILD_TESTS` | `OFF` | Build the tests, run with `ctest` |
 | `MMS_PATH` | empty | Path of a Metamod:Source checkout, for the plugin |
@@ -158,10 +159,10 @@ scripts/build-release.sh <out-dir>
 
 The script:
 
-1. builds `gamedata-check` and `gamedata-windows` statically linked and stripped in `build-release/`;
+1. builds `gamedata-check` and `gamedata-utils` statically linked and stripped in `build-release/`;
 2. runs all C++ tests of that build;
 3. checks that both binaries really are static and that the notices are there;
-4. packs `gamedata-check`, `gamedata-windows` and `THIRD-PARTY-NOTICES.txt` into
+4. packs `gamedata-check`, `gamedata-utils` and `THIRD-PARTY-NOTICES.txt` into
    `<out-dir>/gamedata-check-<version>-linux-x86_64.tar.gz`.
 
 It prints the project version on standard output. Both CI and the release workflow build with it.
@@ -200,9 +201,9 @@ The tests need no server binaries. `overrides_test` builds a small shared librar
 and the tests that read a Linux binary one with a class hierarchy (`classes_test_binary.cpp`); the tests of the
 modules that read Windows binaries make a small 32-bit or 64-bit DLL in memory (`tests/pe_fixture.hpp`), and those
 that read 32-bit Linux code built with `-fPIC` a small shared object (`tests/elf_fixture.hpp`). `pairing_test`,
-`counterparts_test` and `windows_proposals_test` pair the class hierarchy with a DLL that lays out the same classes as
-MSVC does. `check_file_test` and `windows_proposals_test` write a gamedata file and its recipes into a temporary
-folder next to these binaries. `binary_test` tests what the view itself works out, such as the texts it finds, on a
+`counterparts_test` and `proposals_test` pair the class hierarchy with a DLL that lays out the same classes as MSVC
+does; `proposals_test` also proposes getters and setters of a small shared object. `check_file_test` and
+`proposals_test` write a gamedata file and its recipes into a temporary folder next to these binaries. `binary_test` tests what the view itself works out, such as the texts it finds, on a
 DLL whose `.data` spans two pages; `elf` is tested through the modules on top of it.
 
 **Action script tests.** Plain bash under `tests/action/`. They run the scripts on temporary git repositories, with
@@ -262,7 +263,7 @@ plugin; the action downloads `gamedata-check` from there.
 `.github/workflows/release.yml` then:
 
 1. Fails unless the tag has the form `vX.Y.Z`.
-2. Builds `gamedata-check` and `gamedata-windows` and runs the tests with `scripts/build-release.sh`, in a job with read-only access, and
+2. Builds `gamedata-check` and `gamedata-utils` and runs the tests with `scripts/build-release.sh`, in a job with read-only access, and
    fails unless the tag matches the version in `CMakeLists.txt`. Builds the plugin with
    `scripts/build-plugin-release.sh` in the same job.
 3. Creates build provenance attestations for both archives.

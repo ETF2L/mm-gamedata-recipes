@@ -30,7 +30,7 @@ gdr_add_test(server_binaries)
 gdr_add_test(signature)
 gdr_add_test(tf2_gamedata)
 gdr_add_test(windows_check)
-gdr_add_test(windows_proposals)
+gdr_add_test(proposals)
 gdr_add_test(windows_recipes)
 
 # The instruction module is internal: its test reads its header from src/
@@ -60,11 +60,11 @@ target_compile_options(report_test PRIVATE -Wall -Wextra)
 add_test(NAME report COMMAND report_test)
 
 # The check_file, classes, counterparts, disassembly, listing, pairing,
-# server_binaries, windows_check, windows_proposals and windows_recipes tests
+# server_binaries, windows_check, proposals and windows_recipes tests
 # read a Linux binary of their own, built for the host.
 add_library(classes_test_binary SHARED classes_test_binary.cpp)
 foreach(test check_file classes counterparts disassembly listing pairing server_binaries windows_check
-        windows_proposals windows_recipes)
+        proposals windows_recipes)
 	target_compile_definitions(${test}_test PRIVATE GDR_TEST_BINARY="$<TARGET_FILE:classes_test_binary>")
 	add_dependencies(${test}_test classes_test_binary)
 endforeach()

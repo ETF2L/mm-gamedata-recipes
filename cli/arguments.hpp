@@ -1,6 +1,6 @@
 // Copyright 2026 ETF2L Contributors, davenonymous
 //
-// The command line arguments that gamedata-check and gamedata-windows
+// The command line arguments that gamedata-check and gamedata-utils
 // share: libraries, platforms, the binaries of the server folder and the
 // functions in them.
 #pragma once

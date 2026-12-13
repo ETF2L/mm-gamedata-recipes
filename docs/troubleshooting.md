@@ -17,7 +17,7 @@ your message.
 - [Other report lines](#other-report-lines)
 - [GitHub Action](#github-action)
 - [Windows values](#windows-values)
-- [gamedata-windows](#gamedata-windows)
+- [gamedata-utils](#gamedata-utils)
 
 ## After a game update
 
@@ -202,15 +202,15 @@ Lines of `gamedata-check` for the Windows values of recipes with [Windows tables
 | `differs ... the file's has fixed bytes on an address that Windows relocates -> <signature>` | The file's signature spells out an absolute address, which differs on every start of the server | `--write` replaces it with one that has `\x2A` there |
 | `differs ... the file's matches at <address>, not at sub_A -> <signature>` | The file's signature leads to another place than the start of the function the recipe names | `--write` replaces it; if you are sure of yours, the recipe names the wrong function |
 | `skipped ... no <library> binary for <platform>` | A Windows value needs the Windows binary and the Linux one of the same word size | Fetch all eight binaries of one build: `scripts/fetch-binaries.sh <server-dir>` |
-| `failed ... only weak evidence for the Windows counterpart of <symbol> (best: sub_A, ...)` | The tool cannot prove which Windows function the Linux symbol is | Confirm `sub_A` by comparing the listings (`gamedata-windows disassemble`), then name the function by `text` or `via` |
-| `failed ... the Linux binary has no function <symbol>` | The recipe names its function by a Linux symbol that is not in the Linux binary of the same word size | Check the mangled name with `gamedata-windows symbols`; the `linux64` symbol may differ from the `linux` one |
+| `failed ... only weak evidence for the Windows counterpart of <symbol> (best: sub_A, ...)` | The tool cannot prove which Windows function the Linux symbol is | Confirm `sub_A` by comparing the listings (`gamedata-utils disassemble`), then name the function by `text` or `via` |
+| `failed ... the Linux binary has no function <symbol>` | The recipe names its function by a Linux symbol that is not in the Linux binary of the same word size | Check the mangled name with `gamedata-utils symbols`; the `linux64` symbol may differ from the `linux` one |
 | `failed ... symbol <symbol> is defined at several addresses` | Several local Linux functions share the symbol, so it names no one function | Name the Windows function by `text` or `via` |
 | `failed ... nothing points to a Windows counterpart of <symbol>` | No evidence at all; the function may be inlined on Windows | Name it by `text` or `via`, or drop the Windows table when the function does not exist on Windows |
-| `failed ... <n> Windows functions refer to the text "..."` | `text` must be the whole string and have exactly one user | Check it with `gamedata-windows strings`; choose another text or `via` |
+| `failed ... <n> Windows functions refer to the text "..."` | `text` must be the whole string and have exactly one user | Check it with `gamedata-utils strings`; choose another text or `via` |
 | `failed ... "via_pattern" in sub_A marks "<instruction>", which calls no function directly` | The capture group is not on a `call` or `jmp` to a function | Put the group on the call: `(call) ` |
-| `failed ... pattern ... matched <n> times` | As for Linux patterns, see [Failed values: patterns](#failed-values-patterns) | Print the Windows listing with `gamedata-windows disassemble` and adjust |
-| `failed ... the translation of <vtable> gives <n> slots, which no Windows vtable of <class> has` | The vtable rules do not explain this class | Drop the Windows table, take the index from `gamedata-windows vtable` after confirming the function, and maintain it by hand |
-| `failed ... has no slot in the Windows vtable of <class>` | The method overrides a function of a second base class | See [vtable](gamedata-windows.md#vtable-indices-on-both-systems) |
+| `failed ... pattern ... matched <n> times` | As for Linux patterns, see [Failed values: patterns](#failed-values-patterns) | Print the Windows listing with `gamedata-utils disassemble` and adjust |
+| `failed ... the translation of <vtable> gives <n> slots, which no Windows vtable of <class> has` | The vtable rules do not explain this class | Drop the Windows table, take the index from `gamedata-utils vtable` after confirming the function, and maintain it by hand |
+| `failed ... has no slot in the Windows vtable of <class>` | The method overrides a function of a second base class | See [vtable](gamedata-utils.md#vtable-indices-on-both-systems) |
 | `failed ... its signature "<name>" must match once in sub_A, at or before the place the recipe finds` | A patch or address counts from its signature, which is missing, broken or of another function | Give the signature a recipe (`--write` then writes it first), or fix it by hand |
 | `failed ... its recipe finds it <n> bytes (...) into sub_A, but the file has no "<platform>" section for it` | The recipe found the place, but the patch or address has no Windows section | Add the section with `"verify"` and `"patch"`, then run `--write` |
 | `failed ... at <position>: the verify bytes are not there (byte <n> differs)` / `at <position>: the patch ends inside an instruction` | The patch's bytes do not fit the instruction at the place | Take `"verify"` and the length of `"patch"` from the Windows listing |
@@ -219,21 +219,21 @@ Lines of `gamedata-check` for the Windows values of recipes with [Windows tables
 | `failed ... the code of sub_A is in the binary <n> times: it has no unique signature` | The function is byte for byte like others | There is no signature for it |
 | `failed ... cannot decode <function> at offset <n>` / `cannot format <function> at offset <n>` | The function contains bytes the disassembler cannot handle. This is rare | Name another function, by `text` or `via` |
 
-## gamedata-windows
+## gamedata-utils
 
-Messages of [`gamedata-windows`](gamedata-windows.md). They are prefixed with `gamedata-windows:` and exit with 2.
+Messages of [`gamedata-utils`](gamedata-utils.md). They are prefixed with `gamedata-utils:` and exit with 2.
 
 | Message | Cause | Fix |
 |---|---|---|
-| `<path> is missing` | The server directory has no such binary | Fetch the Linux and Windows binaries of one build, see [The server directory](gamedata-windows.md#the-server-directory) |
+| `<path> is missing` | The server directory has no such binary | Fetch the Linux and Windows binaries of one build, see [The server directory](gamedata-utils.md#the-server-directory) |
 | `<path> is neither an ELF nor a PE file` | The file is no server binary | Download it again |
 | `unknown Windows platform "<x>" (known: windows, windows64)` | The command compares a Windows binary with its Linux partner and needs the Windows platform | Give `windows` or `windows64` |
 | `unknown platform "<x>" (known: linux, linux64, windows, windows64)` | A misspelled platform | Give one of the four |
 | `unknown library "<x>" (known: engine, server)` | A misspelled library | Give `engine` or `server` |
-| `no symbol "<x>" (give the mangled name, ...)` | The Linux binary has no function symbol of that name | Search it: `gamedata-windows symbols <server-dir> <library> linux '<part>'` |
+| `no symbol "<x>" (give the mangled name, ...)` | The Linux binary has no function symbol of that name | Search it: `gamedata-utils symbols <server-dir> <library> linux '<part>'` |
 | `symbol <x> is defined at several addresses` | Several local functions of the Linux binary share the symbol | Give the address of the one you mean instead |
 | `"<x>" is no address (...) and no signature` | A Windows function is named by an address or a signature | Give `sub_10398640`, `0x10398640` or a signature in single quotes |
-| `the signature matches nowhere` / `more than once` | A signature given as `<function>` must match exactly once | Check it with `gamedata-windows scan` |
+| `the signature matches nowhere` / `more than once` | A signature given as `<function>` must match exactly once | Check it with `gamedata-utils scan` |
 | `no function at 0x<address>` | The address is not in the code of any function | Check the address |
 | `symbols are in the Linux binaries only` | `symbols` was run on a Windows platform | Give `linux` or `linux64` |
 | `the Linux binary has no vtable of a class "<x>"` | No `_ZTV` symbol of that class | Check the spelling; classes in namespaces are written `Outer::Inner` |

@@ -263,6 +263,9 @@ pull requests.
 
 ## Where to go next
 
+- [gamedata-utils](gamedata-utils.md#propose-the-recipes-a-file-still-lacks): `gamedata-utils propose` writes the
+  recipes of steps 3 and 4 by itself for many values: vtable indices, and member offsets that a getter or setter
+  named after the member shows.
 - [Recipe files](recipes.md): every key, per-platform values, game sections and several recipes for one offset.
 - [Memory patches and addresses](mempatches-and-addresses.md): SourceScramble patches and SourceMod address reads.
 - [Metamod:Source plugin](plugin.md): compute the values on the server itself, at every start.

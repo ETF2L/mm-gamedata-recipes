@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Copyright 2026 ETF2L Contributors, davenonymous
 #
-# Downloads the binaries gamedata-check and gamedata-windows read, for Linux
+# Downloads the binaries gamedata-check and gamedata-utils read, for Linux
 # and Windows, 32-bit and 64-bit, from the public branch of the TF2
 # dedicated server (app 232250, depots 232256 and 232255), anonymously, with
 # DepotDownloader, and verifies them. Both systems come from the same build,
-# which gamedata-windows needs. The current build comes with its
+# which gamedata-utils needs. The current build comes with its
 # tf/steam.inf, which names its version.
 #
 #   fetch-binaries.sh <server-dir> [<depotdownloader-dir>]

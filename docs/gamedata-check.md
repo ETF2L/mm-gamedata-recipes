@@ -6,6 +6,9 @@ disassembly of a function so you can write a pattern for it. It computes Linux v
 the Windows values of recipes with [Windows tables](windows-recipes.md) from the Windows binaries with the Linux
 ones of the same build next to them.
 
+For a step-by-step procedure that an AI model or a newcomer can follow to write recipes for the Linux values of a
+gamedata file, see the skill in [`skills/linux-gamedata/`](../skills/linux-gamedata/SKILL.md).
+
 **On this page**
 
 - [Usage](#usage)
@@ -37,13 +40,13 @@ The recipes of `<path/name.txt>` are always read from `<path/name.recipes.toml>`
 ## Installing
 
 Every release has a statically linked x86_64 Linux binary attached, packed with
-[`gamedata-windows`](gamedata-windows.md) and `THIRD-PARTY-NOTICES.txt` in
+[`gamedata-utils`](gamedata-utils.md) and `THIRD-PARTY-NOTICES.txt` in
 `gamedata-check-<version>-linux-x86_64.tar.gz`. It needs no libraries. To install the one of the latest release:
 
 ```
 gh release download --repo etf2l/mm-gamedata-recipes --pattern 'gamedata-check-*-linux-x86_64.tar.gz'
-tar -xzf gamedata-check-*-linux-x86_64.tar.gz gamedata-check gamedata-windows
-install -m 755 gamedata-check gamedata-windows ~/.local/bin/
+tar -xzf gamedata-check-*-linux-x86_64.tar.gz gamedata-check gamedata-utils
+install -m 755 gamedata-check gamedata-utils ~/.local/bin/
 ```
 
 Each release archive carries a build provenance attestation. To check that the file was built by this repository's

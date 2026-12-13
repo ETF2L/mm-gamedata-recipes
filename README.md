@@ -31,7 +31,7 @@ the place of a patch. See [Windows recipes](docs/windows-recipes.md).
 | Part | What it does | Who it is for |
 |---|---|---|
 | [`gamedata-check`](docs/gamedata-check.md) | Command line tool. Compares a gamedata file with what its recipes compute on a set of server binaries, or writes the computed values into the file. | Anyone writing or testing recipes |
-| [`gamedata-windows`](docs/gamedata-windows.md) | Command line tool. The workbench for Windows recipes: finds the Windows counterpart of a Linux function, prints the listing patterns match, shows vtable indices on both systems and proposes the recipes it can prove. | Anyone adding Windows support to gamedata, by hand or with an AI model |
+| [`gamedata-utils`](docs/gamedata-utils.md) | Command line tool. The workbench for writing recipes: proposes the Linux and Windows recipes it can prove (vtable indices, getters, Windows signatures), finds the Windows counterpart of a Linux function, prints the listing patterns match and shows vtable indices on both systems. | Anyone writing recipes or adding Windows support to gamedata, by hand or with an AI model |
 | [GitHub Action](docs/github-action.md) (`etf2l/mm-gamedata-recipes@v1`) | Downloads the current TF2 dedicated server for Linux and Windows, runs `gamedata-check` on your repository and opens a pull request with the new values, or fails a check when they are out of date. | Maintainers of plugins and extensions that ship gamedata |
 | [Metamod:Source plugin](docs/plugin.md) (`gamedata_recipes_mm`) | Computes the values inside the running server at startup and hands them to SourceMod as gamedata overrides. Ships with every release. | Server operators who cannot wait for a fixed release |
 
@@ -127,7 +127,8 @@ for the check mode, the inputs and the other requirements.
 | [Memory patches and addresses](docs/mempatches-and-addresses.md) | compute SourceScramble `"MemPatches"` offsets or the `"read"` of an `"Addresses"` entry |
 | [gamedata-check](docs/gamedata-check.md) | run the command line tool, read its output and exit codes |
 | [Windows recipes](docs/windows-recipes.md) | have recipes compute Windows values as well: signatures, vtable indices, offsets, patch places |
-| [gamedata-windows](docs/gamedata-windows.md) | find the Windows counterpart of a function, read Windows listings, get recipes proposed |
+| [gamedata-utils](docs/gamedata-utils.md) | get recipes proposed, find the Windows counterpart of a function, read listings of either system |
+| [Linux gamedata skill](skills/linux-gamedata/SKILL.md) | follow a fixed procedure for recipes that prove, repair or add the Linux values of a gamedata file, written for AI models |
 | [Windows gamedata skill](skills/windows-gamedata/SKILL.md) | follow a fixed procedure for the Windows side of a gamedata file, written for AI models |
 | [GitHub Action](docs/github-action.md) | automate updates or checks in a repository |
 | [Metamod:Source plugin](docs/plugin.md) | compute values on a running server |
@@ -145,6 +146,6 @@ Two complete recipe files for real, public gamedata files are in [`examples/`](e
 
 MIT, see [`LICENSE.txt`](LICENSE.txt).
 
-`gamedata-check`, `gamedata-windows` and the plugin have Zydis, Zycore and toml++ (MIT) and PCRE2 (BSD 3-clause) built in. Their notices
+`gamedata-check`, `gamedata-utils` and the plugin have Zydis, Zycore and toml++ (MIT) and PCRE2 (BSD 3-clause) built in. Their notices
 ship next to the binaries in `THIRD-PARTY-NOTICES.txt`. The plugin is built against the headers of Metamod:Source
 (zlib).

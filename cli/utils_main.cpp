@@ -1,11 +1,12 @@
 // Copyright 2026 ETF2L Contributors, davenonymous
 //
-// gamedata-windows: the workbench for writing the Windows tables of
-// recipes. It looks into the Windows binaries of a TF2 dedicated server
-// with the Linux binaries of the same build as the guide: the Windows
-// counterpart of a Linux function, byte signatures, vtable indices,
-// annotated listings, and the recipes a gamedata file still lacks.
-// gamedata-check evaluates the recipes. See docs/gamedata-windows.md.
+// gamedata-utils: the workbench for writing recipes. It proposes the
+// recipes a gamedata file still lacks, and looks into the binaries of a TF2
+// dedicated server: Linux symbols, texts, callers and annotated listings,
+// and in the Windows binaries, with the Linux binaries of the same build as
+// the guide, the Windows counterpart of a Linux function, byte signatures
+// and vtable indices. gamedata-check evaluates the recipes. See
+// docs/gamedata-utils.md.
 
 #include <algorithm>
 #include <cstdio>
@@ -21,11 +22,11 @@
 #include "gamedata_recipes/server_binaries.hpp"
 #include "gamedata_recipes/signature.hpp"
 #include "gamedata_recipes/windows_recipes.hpp"
-#include "windows_gamedata.hpp"
+#include "propose.hpp"
 
 using namespace gamedata_recipes;
 using namespace gamedata_cli;
-using namespace gamedata_windows;
+using namespace gamedata_utils;
 
 namespace {
 
@@ -452,15 +453,15 @@ int symbols(ServerBinaries &binaries, const std::vector<std::string> &args) {
 }
 
 const char *const kUsage =
-    "usage: gamedata-windows propose <server-dir> <path/name.txt>\n"
-    "       gamedata-windows find <server-dir> <library> <windows|windows64> <linux-symbol>\n"
-    "       gamedata-windows vtable <server-dir> <library> <windows|windows64> <class> [<regex>]\n"
-    "       gamedata-windows disassemble <server-dir> <library> <platform> <function> [<first-offset> [<last-offset>]]\n"
-    "       gamedata-windows signature <server-dir> <library> <windows|windows64> <address>\n"
-    "       gamedata-windows scan <server-dir> <library> <windows|windows64> <signature>\n"
-    "       gamedata-windows symbols <server-dir> <library> <linux|linux64> <regex>\n"
-    "       gamedata-windows strings <server-dir> <library> <platform> <regex>\n"
-    "       gamedata-windows xrefs <server-dir> <library> <platform> <function>\n"
+    "usage: gamedata-utils propose <server-dir> <path/name.txt>\n"
+    "       gamedata-utils find <server-dir> <library> <windows|windows64> <linux-symbol>\n"
+    "       gamedata-utils vtable <server-dir> <library> <windows|windows64> <class> [<regex>]\n"
+    "       gamedata-utils disassemble <server-dir> <library> <platform> <function> [<first-offset> [<last-offset>]]\n"
+    "       gamedata-utils signature <server-dir> <library> <windows|windows64> <address>\n"
+    "       gamedata-utils scan <server-dir> <library> <windows|windows64> <signature>\n"
+    "       gamedata-utils symbols <server-dir> <library> <linux|linux64> <regex>\n"
+    "       gamedata-utils strings <server-dir> <library> <platform> <regex>\n"
+    "       gamedata-utils xrefs <server-dir> <library> <platform> <function>\n"
     "\n"
     "<library>: engine or server. <platform>: linux, linux64, windows or windows64.\n"
     "<function>: a mangled symbol (Linux); an address like sub_10398640 or a signature (Windows).\n";
@@ -480,7 +481,7 @@ int main(int argc, char **argv) {
 		ServerBinaries binaries(server_folder(args[1]));
 		const std::vector<std::string> rest(args.begin() + 1, args.end());
 		if (is("propose", 2, 2)) {
-			return propose(binaries, args[2]);
+			return propose(binaries, args[1], args[2]);
 		}
 		if (is("find", 4, 4)) {
 			return find(binaries, args[2], args[3], args[4]);
@@ -509,7 +510,7 @@ int main(int argc, char **argv) {
 		std::fputs(kUsage, stderr);
 		return kExitFailed;
 	} catch (const std::exception &error) {
-		std::fprintf(stderr, "gamedata-windows: %s\n", error.what());
+		std::fprintf(stderr, "gamedata-utils: %s\n", error.what());
 		return kExitFailed;
 	}
 }

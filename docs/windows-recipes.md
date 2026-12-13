@@ -3,7 +3,7 @@
 A recipe can compute the Windows values of a gamedata file as well: byte signatures, vtable indices, member offsets
 and the places of memory patches and addresses. You add a `windows` and a `windows64` table to the recipe, and
 [`gamedata-check`](gamedata-check.md) and the [GitHub Action](github-action.md) check and write those values like
-the Linux ones. [`gamedata-windows`](gamedata-windows.md) is the workbench for writing the tables.
+the Linux ones. [`gamedata-utils`](gamedata-utils.md) is the workbench for writing the tables.
 
 Windows binaries name no functions. Every Windows step is therefore computed with the Linux binary of the same build
 and word size as the guide (`windows` with `linux`, `windows64` with `linux64`): the server directory must hold both.
@@ -58,8 +58,8 @@ A Windows step names its function in one of three ways:
 | `text = "<string>"` | the only function of the Windows binary that refers to exactly that string | the counterpart cannot be proven, and the function has a text of its own |
 | `via = "<Linux symbol>"`, `via_pattern = '<regex>'` | the function called at one place of another function | neither of the above works |
 
-**By counterpart.** `gamedata-windows` pairs Linux and Windows functions by vtables, texts and calls, see
-[How counterparts are found](gamedata-windows.md#how-counterparts-are-found). Only a pairing with strong evidence
+**By counterpart.** `gamedata-utils` pairs Linux and Windows functions by vtables, texts and calls, see
+[How counterparts are found](gamedata-utils.md#how-counterparts-are-found). Only a pairing with strong evidence
 counts. Without it the step fails and says what the best candidate was; it never guesses.
 
 **By text.** The string is given as it is in the binary, without quotes or escapes other than TOML's:
@@ -103,7 +103,7 @@ windows64 = {}
 - Without `function`, `text` and `via`, the function is the counterpart of the entry's own Linux symbol
   (`"linux" "@_ZN9CTFPlayer10RegenerateEb"`, and `"linux64"` for `windows64`).
 - The file's signature holds when it matches exactly once, at the start of that function. Otherwise the tool makes a
-  new one: the shortest that is unique, see [signature](gamedata-windows.md#signature-and-scan).
+  new one: the shortest that is unique, see [signature](gamedata-utils.md#signature-and-scan).
 - A function whose code is in the binary several times has no signature; the recipe fails.
 - The recipe's `library` must be the one SourceMod looks the signature up in: the `"library"` of the entry the
   platform's value is read from (of the entry read last when the file has none yet). The same holds for the recipe
@@ -114,8 +114,8 @@ entry share a name, write the recipe as an [array of tables](recipes.md#several-
 for each: the signature table is the signature's recipe, the others are readings of the value. A name has one
 signature table per Windows platform; a second one is an error.
 
-`gamedata-windows propose` writes these tables for every entry whose signature the tool can prove, see
-[propose](gamedata-windows.md#propose-the-recipes-a-file-still-lacks).
+`gamedata-utils propose` writes these tables for every entry whose signature the tool can prove, see
+[propose](gamedata-utils.md#propose-the-recipes-a-file-still-lacks).
 
 ## Vtable recipes
 
@@ -129,14 +129,14 @@ windows64 = {}
 ```
 
 The Windows index is the Linux slot of `method`, translated by the rules by which the two compilers lay out vtables
-(see [vtable](gamedata-windows.md#vtable-indices-on-both-systems)). The step fails when the translation does not
+(see [vtable](gamedata-utils.md#vtable-indices-on-both-systems)). The step fails when the translation does not
 account for every slot of the Windows vtable, and when the method overrides a function of a second base class,
 which has no slot in the first vtable on Windows.
 
 ## Member recipes and the Windows listing
 
 A member recipe's `pattern` is matched against the listing of the Windows function, which
-`gamedata-windows disassemble <server-dir> <library> windows <function>` prints. The text after the bytes column is
+`gamedata-utils disassemble <server-dir> <library> windows <function>` prints. The text after the bytes column is
 what the pattern sees, one instruction per line, as described in
 [Disassembly and patterns](patterns.md#the-listing-format). In place of addresses it shows the landmarks:
 

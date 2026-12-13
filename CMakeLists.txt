@@ -109,12 +109,12 @@ add_library(gamedata_recipes STATIC
 	src/pe.cpp
 	src/platform.cpp
 	src/program.cpp
+	src/proposals.cpp
 	src/recipes.cpp
 	src/server_binaries.cpp
 	src/signature.cpp
 	src/tf2_gamedata.cpp
 	src/windows_check.cpp
-	src/windows_proposals.cpp
 	src/windows_recipes.cpp)
 target_include_directories(gamedata_recipes PUBLIC include)
 target_link_libraries(gamedata_recipes PRIVATE Zydis tomlplusplus::tomlplusplus pcre2-8-static)
@@ -139,9 +139,9 @@ if(GDR_BUILD_CLI)
 	target_link_libraries(gamedata-check PRIVATE gamedata_check_report gamedata_cli_arguments)
 	target_compile_options(gamedata-check PRIVATE -Wall -Wextra)
 
-	add_executable(gamedata-windows cli/windows_main.cpp cli/windows_gamedata.cpp)
-	target_link_libraries(gamedata-windows PRIVATE gamedata_cli_arguments)
-	target_compile_options(gamedata-windows PRIVATE -Wall -Wextra)
+	add_executable(gamedata-utils cli/utils_main.cpp cli/propose.cpp)
+	target_link_libraries(gamedata-utils PRIVATE gamedata_cli_arguments)
+	target_compile_options(gamedata-utils PRIVATE -Wall -Wextra)
 endif()
 
 if(GDR_BUILD_PLUGIN)

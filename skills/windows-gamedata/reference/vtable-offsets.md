@@ -15,7 +15,7 @@ one), and sometimes very different (overloads change places). Never compute it i
 
 ## When propose does it for you
 
-`gamedata-windows propose` recognizes an entry as a vtable index when its name is `Class::Method`, or only `Method`,
+`gamedata-utils propose` recognizes an entry as a vtable index when its name is `Class::Method`, or only `Method`,
 and the file's Linux value is the index of a function of that name in the Linux vtable of the class (or of a class
 it inherits from). It then prints the recipe:
 
@@ -39,7 +39,7 @@ The name does not tell the class (`"GiveNamedItem"`), or it is not spelled like 
 1. Find the function's class and exact name. The file's comments often say it. Otherwise search the Linux symbols:
 
    ```
-   $ gamedata-windows symbols <dir> server linux 'GiveNamedItem'
+   $ gamedata-utils symbols <dir> server linux 'GiveNamedItem'
    symbol     _ZN9CTFPlayer13GiveNamedItemEPKciPK13CEconItemViewb
               CTFPlayer::GiveNamedItem(char const*, int, CEconItemView const*, bool), 1125 bytes
    ```
@@ -47,7 +47,7 @@ The name does not tell the class (`"GiveNamedItem"`), or it is not spelled like 
 2. Print the rows of the class's vtable that match the method's name:
 
    ```
-   $ gamedata-windows vtable <dir> server windows CTFPlayer 'GiveNamedItem'
+   $ gamedata-utils vtable <dir> server windows CTFPlayer 'GiveNamedItem'
    vtable     CTFPlayer, primary (Linux at +0, Windows at +0)
    slots      Linux 497, Windows 490
    translation  reliable: it accounts for every Windows slot

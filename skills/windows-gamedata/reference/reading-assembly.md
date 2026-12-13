@@ -1,6 +1,6 @@
 # Reading the listings
 
-`gamedata-windows disassemble` prints one instruction per line:
+`gamedata-utils disassemble` prints one instruction per line:
 
 ```
 103c26e2  +1a2   68 50 9C 82 10           push " -> %s '%s'\n"
@@ -83,8 +83,8 @@ call Msg
 A big function has thousands of lines. Do not read them all:
 
 ```
-gamedata-windows disassemble <dir> server windows sub_103c2540 | grep -n -C 6 'item_whitelist'
-gamedata-windows disassemble <dir> server windows sub_103c2540 190 1c0
+gamedata-utils disassemble <dir> server windows sub_103c2540 | grep -n -C 6 'item_whitelist'
+gamedata-utils disassemble <dir> server windows sub_103c2540 190 1c0
 ```
 
 The first shows 6 lines around every line with that text; the second only the instructions from offset `+190` to

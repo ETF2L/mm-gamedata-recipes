@@ -40,7 +40,7 @@ Print the Linux function around the file's Linux offset (the symbol is the `linu
 without the `@`; offsets in hex, as in the `+` column). For the offset `216h`:
 
 ```
-$ gamedata-windows disassemble <dir> server linux _ZN15CEconItemSystem15ReloadWhitelistEv 200 220
+$ gamedata-utils disassemble <dir> server linux _ZN15CEconItemSystem15ReloadWhitelistEv 200 220
 ... +20d  push edx
 ... +20e  push eax
 ... +20f  lea eax, [ebx-0x582d74]  ; " -> %s '%s'\n"
@@ -61,7 +61,7 @@ Print the Windows function. Use the signature's Windows value from the gamedata 
 function often has its parts in another order.
 
 ```
-$ gamedata-windows disassemble <dir> server windows sub_103c2540 | grep -n -C 4 "%s '%s'"
+$ gamedata-utils disassemble <dir> server windows sub_103c2540 | grep -n -C 4 "%s '%s'"
 103c26e1  +1a1   50                       push eax
 103c26e2  +1a2   68 50 9C 82 10           push " -> %s '%s'\n"
 103c26e7  +1a7   FF 15 EC 52 74 10        call [Msg]

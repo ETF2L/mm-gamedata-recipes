@@ -40,13 +40,13 @@ In this order:
    `GetHealth` or `SetHealth`:
 
    ```
-   gamedata-windows symbols <dir> engine linux 'CBaseClient::(Get|Set)NetChannel'
+   gamedata-utils symbols <dir> engine linux 'CBaseClient::(Get|Set)NetChannel'
    ```
 
 Then prove that the function really shows the member: print it and look for the file's **Linux** value.
 
 ```
-$ gamedata-windows disassemble <dir> engine linux _ZN11CBaseClient13GetNetChannelEv
+$ gamedata-utils disassemble <dir> engine linux _ZN11CBaseClient13GetNetChannelEv
    3c2d0  +0     55                       push ebp
    3c2d1  +1     89 E5                    mov ebp, esp
    3c2d3  +3     8B 45 08                 mov eax, [ebp+0x8]
@@ -65,7 +65,7 @@ Linux value.
 ## Step 2: the Windows counterpart
 
 ```
-$ gamedata-windows find <dir> engine windows _ZN11CBaseClient13GetNetChannelEv
+$ gamedata-utils find <dir> engine windows _ZN11CBaseClient13GetNetChannelEv
 candidate  sub_10083270  strong
 result     strong: sub_10083270 is the Windows function
 ```
@@ -76,7 +76,7 @@ function, there is no value.
 ## Step 3: read the Windows number
 
 ```
-$ gamedata-windows disassemble <dir> engine windows sub_10083270
+$ gamedata-utils disassemble <dir> engine windows sub_10083270
 10083270  +0     8B 81 C0 00 00 00        mov eax, [ecx+0xc0]
 10083276  +6     C3                       ret
 ```
@@ -104,10 +104,10 @@ On Windows the function that is called through that base gets a pointer to that 
 usually shows the value directly:
 
 ```
-$ gamedata-windows find <dir> server windows _ZN13CHLTVDirector12GetPVSEntityEv
+$ gamedata-utils find <dir> server windows _ZN13CHLTVDirector12GetPVSEntityEv
 candidate  sub_101c7c00  strong
            - vtable of CHLTVDirector at +12: Linux index 6, Windows index 5
-$ gamedata-windows disassemble <dir> server windows sub_101c7c00
+$ gamedata-utils disassemble <dir> server windows sub_101c7c00
 101c7c00  +0     8B 41 10                 mov eax, [ecx+0x10]
 101c7c03  +3     C3                       ret
 ```

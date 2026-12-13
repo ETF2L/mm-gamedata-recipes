@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright 2026 ETF2L Contributors, davenonymous
 #
-# Builds gamedata-check and gamedata-windows the way they are released,
+# Builds gamedata-check and gamedata-utils the way they are released,
 # statically linked and stripped, in build-release/ of the project, runs the
 # tests of that build, checks that both are static and that the notices of
 # the third-party code built into them are there, and packs the two tools
@@ -32,7 +32,7 @@ build="$root/build-release"
 	ctest --test-dir "$build" --output-on-failure
 } >&2 || die "the build or its tests failed"
 
-for tool in gamedata-check gamedata-windows; do
+for tool in gamedata-check gamedata-utils; do
 	[[ -x "$build/$tool" ]] || die "$tool was not built"
 	if ldd "$build/$tool" >/dev/null 2>&1; then
 		die "$tool is not statically linked"
@@ -44,5 +44,5 @@ version="$(<"$build/VERSION")"
 
 mkdir -p "$out_dir"
 tar -czf "$out_dir/gamedata-check-$version-linux-x86_64.tar.gz" -C "$build" \
-	--sort=name --owner=0 --group=0 --numeric-owner gamedata-check gamedata-windows THIRD-PARTY-NOTICES.txt
+	--sort=name --owner=0 --group=0 --numeric-owner gamedata-check gamedata-utils THIRD-PARTY-NOTICES.txt
 echo "$version"

@@ -1,18 +1,20 @@
-# gamedata-windows
+# gamedata-utils
 
-`gamedata-windows` is the workbench for writing the [Windows tables of recipes](windows-recipes.md). Windows
-binaries carry no function names, so the tool takes the Linux binaries of the same build as its guide: it pairs
-Linux functions with their Windows counterparts, tells you how sure it is, prints the Windows listing that patterns
-match, and proposes the recipes it can prove by itself.
+`gamedata-utils` is the workbench for writing recipes. It proposes the Linux and Windows recipes it can prove by
+itself, and it looks into the binaries: Linux symbols, the texts and callers of a function, and annotated listings of
+either system. For the [Windows tables of recipes](windows-recipes.md) it does more: Windows binaries carry no
+function names, so the tool takes the Linux binaries of the same build as its guide, pairs Linux functions with their
+Windows counterparts, tells you how sure it is and prints the Windows listing that patterns match.
 
-It only looks. [`gamedata-check`](gamedata-check.md) evaluates the recipes: it checks the Windows values of a
-gamedata file and writes them, as it does the Linux ones.
+It only looks. [`gamedata-check`](gamedata-check.md) evaluates the recipes: it checks the values of a gamedata file
+and writes them.
 
 Releases ship it in the same archive as `gamedata-check`, statically linked, see
 [Installing](gamedata-check.md#installing).
 
-For a step-by-step procedure that an AI model or a newcomer can follow, see the skill in
-[`skills/windows-gamedata/`](../skills/windows-gamedata/SKILL.md).
+For step-by-step procedures that an AI model or a newcomer can follow, see the skills in
+[`skills/linux-gamedata/`](../skills/linux-gamedata/SKILL.md) (the Linux values of a gamedata file) and
+[`skills/windows-gamedata/`](../skills/windows-gamedata/SKILL.md) (its Windows side).
 
 **On this page**
 
@@ -31,15 +33,15 @@ For a step-by-step procedure that an AI model or a newcomer can follow, see the 
 ## Usage
 
 ```
-gamedata-windows propose <server-dir> <path/name.txt>
-gamedata-windows find <server-dir> <library> <windows|windows64> <linux-symbol>
-gamedata-windows vtable <server-dir> <library> <windows|windows64> <class> [<regex>]
-gamedata-windows disassemble <server-dir> <library> <platform> <function> [<first-offset> [<last-offset>]]
-gamedata-windows signature <server-dir> <library> <windows|windows64> <address>
-gamedata-windows scan <server-dir> <library> <windows|windows64> <signature>
-gamedata-windows symbols <server-dir> <library> <linux|linux64> <regex>
-gamedata-windows strings <server-dir> <library> <platform> <regex>
-gamedata-windows xrefs <server-dir> <library> <platform> <function>
+gamedata-utils propose <server-dir> <path/name.txt>
+gamedata-utils find <server-dir> <library> <windows|windows64> <linux-symbol>
+gamedata-utils vtable <server-dir> <library> <windows|windows64> <class> [<regex>]
+gamedata-utils disassemble <server-dir> <library> <platform> <function> [<first-offset> [<last-offset>]]
+gamedata-utils signature <server-dir> <library> <windows|windows64> <address>
+gamedata-utils scan <server-dir> <library> <windows|windows64> <signature>
+gamedata-utils symbols <server-dir> <library> <linux|linux64> <regex>
+gamedata-utils strings <server-dir> <library> <platform> <regex>
+gamedata-utils xrefs <server-dir> <library> <platform> <function>
 ```
 
 | Argument | Values |
@@ -57,7 +59,9 @@ The tool is built with `gamedata-check`, see [Contributing](../CONTRIBUTING.md#b
 ## The server directory
 
 `<server-dir>` is laid out like a dedicated server. Next to the four Linux binaries of
-[gamedata-check](gamedata-check.md#the-server-directory), the tool reads the Windows ones:
+[gamedata-check](gamedata-check.md#the-server-directory), the tool reads the Windows ones. The commands that look
+at Linux binaries alone (`propose` for Linux values, `disassemble`, `symbols`, `strings` and `xrefs` on a Linux
+platform) need no Windows binaries:
 
 | Library | Platform | Path |
 |---|---|---|
@@ -79,49 +83,85 @@ Reading a pair of binaries takes a few seconds; every command does it anew.
 ## propose: the recipes a file still lacks
 
 ```
-$ gamedata-windows propose ~/tf2-server etf2l-pause.games.txt
+$ gamedata-utils propose ~/tf2-server sourcetvmanager.games.txt
+# Signatures/host_client, windows and windows64: no recipe. the Linux binary has no function host_client
+
 # The signature of the entry's Linux symbol's counterpart.
-["CBasePlayer::ProcessUsercmds"]
-library   = "server"
+["CHLTVServer::BroadcastEventLocal"]
+library   = "engine"
+windows   = {}
+windows64 = {}
+...
+# The index of CNetChan::SendNetMsg(INetMessage&, bool, bool) in the vtable of CNetChan.
+["CNetChan::SendNetMsg"]
+games     = ["tf"]
+library   = "engine"
+vtable    = "CNetChan"
+method    = "_ZN8CNetChan10SendNetMsgER11INetMessagebb"
 windows   = {}
 windows64 = {}
 
-# Signatures/SV_ForceSend, windows: no recipe. nothing points to a Windows counterpart of _Z12SV_ForceSendv (it may be inlined; name the function by a "text" only it refers to)
+# CBaseClient::m_NetChannel, windows and windows64: no recipe. No vtable index the tool can prove: for a member offset, write a member recipe (function, pattern).
+# CBaseClient::GetNetChannel() returns it.
+["CBaseClient::m_NetChannel"]
+games     = ["tf"]
+library   = "engine"
+function  = "_ZN11CBaseClient13GetNetChannelEv"
+pattern   = '^mov [er]ax, \[(?!e[bs]p)\w+\+(0x[0-9a-f]+)\]\n(?:pop ebp\n)?ret$'
+...
+# CHLTVDirector::m_iPVSEntity, linux and linux64: no recipe. No vtable index and no getter or setter the tool can prove: write a member recipe (function, pattern).
 
-# 7 recipes proposed, 4 values without a recipe left to work out.
+# 17 recipes proposed, 36 values without a recipe left to work out.
 ```
 
 The output is recipe text: paste it into `<name>.recipes.toml` (or redirect it there for a file without recipes),
-then let `gamedata-check --write` compute and write the values. For every Windows value of the file that no recipe
-computes yet, on each platform, it prints one of two things:
+then run `gamedata-check`. For every value of the file that no recipe computes yet, on each platform the server
+folder has binaries for, it prints one of two things:
 
 | Output | Meaning |
 |---|---|
 | A recipe table | The tool can prove the value by itself. Paste the table |
-| A comment `# <name>, <platform>: no recipe. <why>` | It cannot. The comment says what stands in the way; write the recipe yourself |
+| A comment `# <name>, <platforms>: no recipe. <why>` | It cannot. The comment says what stands in the way; write the recipe yourself |
 
 What it can prove:
 
-- **A signature** of an entry with a Linux `@symbol`, when the evidence for that symbol's Windows counterpart is
-  strong and the function has a unique signature: a table with empty Windows tables. The Linux symbol and the Windows
-  signature must be looked up in one library; a Windows table names its `library` when it is not the table's.
-- **A vtable index**: an offset named `Class::Method`, or only `Method`, whose Linux value in the file is the index
-  of a function of that name in the Linux vtable of the class or of one it inherits from (for a bare `Method`: of
-  every class that has one there, which must agree on the Windows index). The table is a complete
-  [vtable recipe](recipes.md#vtable-recipes), which checks the Linux value as well.
+- **A Windows signature** of an entry with a Linux `@symbol`, when the evidence for that symbol's Windows counterpart
+  is strong and the function has a unique signature: a table with empty Windows tables. The Linux symbol and the
+  Windows signature must be looked up in one library; a Windows table names its `library` when it is not the
+  table's. A Linux signature is a symbol: nothing to propose.
+- **A vtable index**: an offset (or a key with platform sections) named `Class::Method`, or only `Method`, whose Linux
+  value in the file is the index of a function of that name in the Linux vtable of the class or of one it inherits
+  from (for a bare `Method`: of every class that has one there, which must agree on the Windows index). The table is a
+  complete [vtable recipe](recipes.md#vtable-recipes): one table for the Linux values and, with Windows tables, the
+  Windows ones. When it does not give the file's value on one of the Linux platforms, the table names the Linux
+  platforms it does give it on (`linux = {}`), so that it applies to those alone.
+- **A Linux member offset** of a member `Class::m_<prefix><Name>` (`m_iHealth`, `m_NetChannel`) whose class, or a
+  class it inherits from, has a getter `Get<Name>`, `Is<Name>` or `<Name>` without parameters, or a setter
+  `Set<Name>` with one, of the plain shape: the getter returns the member (`mov eax, [eax+0xc4]` / `ret`), the setter
+  stores its argument into it. The table is a [member recipe](recipes.md#member-recipes) with the pattern for that
+  shape, per platform when the two differ.
 
-Member offsets and the places of patches and addresses always need a recipe with a pattern from you.
+Linux values are proposed only when the recipe computes the value the file has, the way `gamedata-check` computes
+it. Other member offsets, offsets that count from a base class part, and the places of patches and addresses need a
+recipe with a pattern from you.
 
 When a name has a recipe already, `propose` writes the new recipe as another table of it: write every table of the
-name as `[["<name>"]]`, see [Several recipes for one value](recipes.md#several-recipes-for-one-value). A new recipe
-gets a `games` line when the entry is not in the `"tf"` section and the name has no recipe yet. Every table `propose`
-writes computes, in `gamedata-check`, the value it was proven for. In a file without `linux64` values, the `linux` symbol or index is the reference for
-`windows64` as well.
+name as `[["<name>"]]`, see [Several recipes for one value](recipes.md#several-recipes-for-one-value). So does it when
+it proposes two tables of one name itself (a signature and an offset named alike). A new recipe gets a `games` line
+when the entry is not in the `"tf"` section, or when another section the check reads has a value of the same name,
+and the name has no recipe yet. Every table `propose` writes computes, in `gamedata-check`, the value it was proven
+for. In a file without `linux64` values, the `linux` symbol or index is the reference for `windows64` as well.
+
+A platform the server folder has no binary for is left out, and the line before the count names it:
+
+```
+# No binaries for windows and windows64 in /srv/tf2: no recipes proposed for them.
+```
 
 ## find: the Windows counterpart of a Linux function
 
 ```
-$ gamedata-windows find ~/tf2-server engine windows _ZN11CBaseClient13GetNetChannelEv
+$ gamedata-utils find ~/tf2-server engine windows _ZN11CBaseClient13GetNetChannelEv
 linux      _ZN11CBaseClient13GetNetChannelEv
            CBaseClient::GetNetChannel()
            at 0x3c2d0, 14 bytes
@@ -139,7 +179,7 @@ it), `weak` (compare the candidates with the Linux function first) or `none`.
 ## vtable: indices on both systems
 
 ```
-$ gamedata-windows vtable ~/tf2-server server windows CTFPlayer 'GiveNamedItem'
+$ gamedata-utils vtable ~/tf2-server server windows CTFPlayer 'GiveNamedItem'
 vtable     CTFPlayer, primary (Linux at +0, Windows at +0)
 slots      Linux 497, Windows 490
 translation  reliable: it accounts for every Windows slot
@@ -165,7 +205,7 @@ computes and which vtables pair functions for `find`.
 ## disassemble: annotated listings
 
 ```
-$ gamedata-windows disassemble ~/tf2-server server windows sub_103c2540 1a1 1ad
+$ gamedata-utils disassemble ~/tf2-server server windows sub_103c2540 1a1 1ad
 ; sub_103c2540 at 0x103c2540, 490 bytes
 ; is CEconItemSystem::ReloadWhitelist()
 ; address  +offset  bytes  instruction  ; what it refers to
@@ -191,7 +231,7 @@ The patterns of Linux recipes match the listing of
 ## signature and scan
 
 ```
-$ gamedata-windows signature ~/tf2-server server windows sub_104f5200
+$ gamedata-utils signature ~/tf2-server server windows sub_104f5200
 function   sub_104f5200 at 0x104f5200, 491 bytes
 signature  \x55\x8B\xEC\x83\xEC\x10\x53\x56\x8B\xF1\x8B\x0D
 length     12 bytes, 12 of them fixed
@@ -221,12 +261,12 @@ Each prints at most 40 matches.
 
 | Code | Meaning |
 |---|---|
-| 0 | `propose`: every value has or gets a recipe. `find`: a strong result. `signature`, `scan`: unique. `vtable`: reliable. The other commands: something was found |
+| 0 | `propose`: every value on the platforms with binaries has or gets a recipe. `find`: a strong result. `signature`, `scan`: unique. `vtable`: reliable. The other commands: something was found |
 | 1 | `propose`: values without a recipe are left to work out. `find`: weak or none. `signature`, `scan`: not unique. `vtable`: not reliable. The other commands: nothing was found |
 | 2 | A file could not be read or parsed, or the command line is wrong |
 
-Errors are printed on standard error, prefixed with `gamedata-windows:`. See
-[Troubleshooting](troubleshooting.md#gamedata-windows).
+Errors are printed on standard error, prefixed with `gamedata-utils:`. See
+[Troubleshooting](troubleshooting.md#gamedata-utils).
 
 ## How counterparts are found
 
@@ -254,4 +294,4 @@ good. Everything else is `weak`.
 - The vtable of a second or later base class is translated without knowing that base's own ancestry; `vtable` says
   when the result does not fit.
 - The tool computes nothing into a gamedata file: values come from recipes, which `gamedata-check` evaluates.
-- Everything needs the Linux binaries of the same build next to the Windows ones.
+- Everything about Windows binaries needs the Linux binaries of the same build next to them.

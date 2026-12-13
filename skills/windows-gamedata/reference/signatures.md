@@ -20,7 +20,7 @@ Take the Linux symbol without the `@`, the entry's library (`server` if the entr
 Windows platform:
 
 ```
-$ gamedata-windows find <dir> engine windows _ZN11CBaseClient13GetNetChannelEv
+$ gamedata-utils find <dir> engine windows _ZN11CBaseClient13GetNetChannelEv
 linux      _ZN11CBaseClient13GetNetChannelEv
            CBaseClient::GetNetChannel()
            at 0x3c2d0, 14 bytes
@@ -65,7 +65,7 @@ windows   = {}
 windows64 = {}
 ```
 
-`gamedata-windows propose` prints exactly this for every entry with a strong result, so you rarely write it
+`gamedata-utils propose` prints exactly this for every entry with a strong result, so you rarely write it
 yourself. Then `gamedata-check --write <dir> <file>` computes the signature and writes it into the gamedata file:
 
 ```
@@ -82,7 +82,7 @@ checklist; it takes a few minutes per function.
 1. Print the Linux function and write down its **landmarks**:
 
    ```
-   gamedata-windows disassemble <dir> <library> linux <symbol>
+   gamedata-utils disassemble <dir> <library> linux <symbol>
    ```
 
    Landmarks are what both compilers must keep:
@@ -94,7 +94,7 @@ checklist; it takes a few minutes per function.
 2. Print each candidate, best first:
 
    ```
-   gamedata-windows disassemble <dir> <library> windows sub_10530590
+   gamedata-utils disassemble <dir> <library> windows sub_10530590
    ```
 
    In a Windows listing, the tool names what it knows: `call [Msg]` is an imported function; a note like
@@ -116,7 +116,7 @@ checklist; it takes a few minutes per function.
 4. If one candidate passes: the tool still cannot prove it by itself, so the recipe must name the function another
    way. Use a landmark that only this function has ([recipes.md](recipes.md), "A signature"):
    - a text only it uses: `windows = { text = "<the whole string>" }`. Check with
-     `gamedata-windows strings <dir> <library> windows '<part of it>'` that exactly one function uses it;
+     `gamedata-utils strings <dir> <library> windows '<part of it>'` that exactly one function uses it;
    - or a place where it is called: `via` and `via_pattern`, see "When find finds nothing".
 
    `gamedata-check --write` then writes its signature. Say in your report which landmarks matched.
@@ -137,19 +137,19 @@ on the Windows surroundings alone.
 1. Who calls it on Linux?
 
    ```
-   gamedata-windows xrefs <dir> <library> linux <symbol>
+   gamedata-utils xrefs <dir> <library> linux <symbol>
    ```
 
    Pick a caller with a distinctive name, preferably a big one.
 
-2. Find that caller on Windows: `gamedata-windows find <dir> <library> windows <caller-symbol>`. You need a `strong`
+2. Find that caller on Windows: `gamedata-utils find <dir> <library> windows <caller-symbol>`. You need a `strong`
    result. If it is not, try the next caller.
 
 3. Print both callers and find the call:
 
    ```
-   gamedata-windows disassemble <dir> <library> linux <caller-symbol> | grep -n -C 6 '<symbol>'
-   gamedata-windows disassemble <dir> <library> windows <caller sub_...>
+   gamedata-utils disassemble <dir> <library> linux <caller-symbol> | grep -n -C 6 '<symbol>'
+   gamedata-utils disassemble <dir> <library> windows <caller sub_...>
    ```
 
    In the Linux listing, note what stands right before and after the call of your function: a text, another named
@@ -183,12 +183,12 @@ Windows, in sub_... (the Windows <caller name>)". The plugin's author must decid
 A second way in, when the function has a text that `find` did not use: search it and look who uses it.
 
 ```
-gamedata-windows strings <dir> <library> windows 'part of the text'
+gamedata-utils strings <dir> <library> windows 'part of the text'
 ```
 
 ## When the Linux symbol is not a function
 
-`find` says `no symbol` although the file has it, and `gamedata-windows symbols` does not list it: the symbol names
+`find` says `no symbol` although the file has it, and `gamedata-utils symbols` does not list it: the symbol names
 a variable (`host_client`, `g_pGameRules`), not a function. Windows has no name for it, and a signature cannot
 point at data. Such entries are done with a signature of a **function that uses the variable** plus an
 `"Addresses"` entry that reads the variable's address out of that function, which is a design decision of the

@@ -1,6 +1,6 @@
 ---
 name: windows-gamedata
-description: Create or repair the Windows side of a SourceMod gamedata file for Team Fortress 2 - "windows" and "windows64" byte signatures, vtable offsets, member offsets, SourceScramble MemPatches and Addresses - by writing recipes that compute them from the server binaries, with gamedata-check and gamedata-windows. Use whenever a gamedata file (.txt under gamedata/) lacks Windows values, its Windows signatures broke after a TF2 update, or someone asks to "add Windows support", "make a signature", "find the Windows offset" or "port gamedata to Windows".
+description: Create or repair the Windows side of a SourceMod gamedata file for Team Fortress 2 - "windows" and "windows64" byte signatures, vtable offsets, member offsets, SourceScramble MemPatches and Addresses - by writing recipes that compute them from the server binaries, with gamedata-check and gamedata-utils. Use whenever a gamedata file (.txt under gamedata/) lacks Windows values, its Windows signatures broke after a TF2 update, or someone asks to "add Windows support", "make a signature", "find the Windows offset" or "port gamedata to Windows".
 ---
 
 # Windows gamedata for Team Fortress 2
@@ -10,8 +10,9 @@ so the file says `"linux" "@_ZN9CTFPlayer14GetLoadoutItemEiib"`. Windows binarie
 signature (`"windows" "\x55\x8B\xEC..."`) and its own numbers.
 
 You do not write those values. You write **recipes**: short descriptions of how a value is found, in
-`<name>.recipes.toml` next to `<name>.txt`. The tool `gamedata-check` computes the values from the recipes and writes
-them into the file, now and after every game update. The tool `gamedata-windows` is your workbench: it shows you the
+`<name>.recipes.toml` next to `<name>.txt` (the gamedata file's name with `.txt` replaced: `sourcetvmanager.games.txt`
+gets `sourcetvmanager.games.recipes.toml`). The tool `gamedata-check` computes the values from the recipes and writes
+them into the file, now and after every game update. The tool `gamedata-utils` is your workbench: it shows you the
 Windows code and proposes the recipes it can work out by itself.
 
 You do not need to know assembly well. You need to follow the steps and never guess.
@@ -28,19 +29,19 @@ You do not need to know assembly well. You need to follow the steps and never gu
 
 ## What you need
 
-- `gamedata-check` and `gamedata-windows` on the PATH. Test: each prints its usage when run without arguments. If
+- `gamedata-check` and `gamedata-utils` on the PATH. Test: each prints its usage when run without arguments. If
   they are missing, install them from a release of
   [mm-gamedata-recipes](https://github.com/etf2l/mm-gamedata-recipes/releases), 1.2.0 or later (x86_64 Linux, no
   libraries needed):
 
   ```
   gh release download --repo etf2l/mm-gamedata-recipes --pattern 'gamedata-check-*-linux-x86_64.tar.gz'
-  tar -xzf gamedata-check-*-linux-x86_64.tar.gz gamedata-check gamedata-windows
-  install -m 755 gamedata-check gamedata-windows ~/.local/bin/
+  tar -xzf gamedata-check-*-linux-x86_64.tar.gz gamedata-check gamedata-utils
+  install -m 755 gamedata-check gamedata-utils ~/.local/bin/
   ```
 
   Or build them from the repository: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build`, then
-  use `build/gamedata-check` and `build/gamedata-windows`.
+  use `build/gamedata-check` and `build/gamedata-utils`.
 - A server folder with the Linux **and** Windows binaries of the **same build**. From the mm-gamedata-recipes
   repository, `scripts/fetch-binaries.sh <server-dir>` downloads all eight (no Steam login needed). The layout:
 
@@ -61,18 +62,21 @@ In the commands below, `<dir>` is the server folder and `<file>` the gamedata fi
 ### Step 1: get the recipes the tool can write itself
 
 ```
-gamedata-windows propose <dir> <file>
+gamedata-utils propose <dir> <file>
 ```
 
-It prints recipe text. For every Windows value that has no recipe yet, you get one of these:
+It prints recipe text. For every value that has no recipe yet, Linux and Windows, you get one of these:
 
 | Output | What you do |
 |---|---|
-| A table, starting with `["<name>"]` | Copy it into `<name>.recipes.toml` exactly as printed, with the comment line above it. If the file does not exist, create it. |
-| `# <name>, <platform>: no recipe. <why>` | Put it on your list for step 3. The text after "no recipe." says what stands in the way. |
+| A table, starting with `["<name>"]` or `[["<name>"]]` | Copy it into `<name>.recipes.toml` exactly as printed, with the comment line above it. If the file does not exist, create it. Tables of one name in double brackets belong together; copy them all. |
+| `# <name>, <platforms>: no recipe. <why>` naming `windows` or `windows64` | Put it on your list for step 3. The text after "no recipe." says what stands in the way. |
+| `# <name>, <platforms>: no recipe. <why>` naming only `linux` or `linux64` | A Linux value without a recipe. Not your work: leave it (the linux-gamedata skill handles it). |
 | `# ...: its name has a recipe already. Add this as another table of it`, followed by a `[["<name>"]]` table | The name has a recipe already. Turn every table of that name into `[["<name>"]]` and add the printed table after them. |
+| `# No binaries for windows and windows64 in <dir>: ...` | The folder lacks the Windows binaries. Fetch them (see above) and run it again. |
 
-The last line counts both kinds.
+The tables may compute Linux values too (a vtable index, a getter); they are proven against the file's Linux values,
+so copy them as they are. The last line counts both kinds.
 
 ### Step 2: let the checker write the values
 
@@ -109,10 +113,10 @@ the report with what you found. A missing value is fine. A wrong value crashes s
 ### Step 4: ask again what has no recipe
 
 ```
-gamedata-windows propose <dir> <file>
+gamedata-utils propose <dir> <file>
 ```
 
-Only the entries you decided to report should be left as `no recipe` comments.
+Only the entries you decided to report should be left as `no recipe` comments for `windows` and `windows64`.
 
 ### Step 5: the gate
 
@@ -154,7 +158,7 @@ Tell the user, in this order:
 | You see | It means | Do |
 |---|---|---|
 | `... is missing` or `skipped ... no <library> binary for <platform>` | The server folder lacks that binary. | Fetch the binaries (see above). Linux and Windows must be the same build. |
-| `no symbol "..."` | The Linux symbol is not in this build: the function was renamed or removed. | Search for it: `gamedata-windows symbols <dir> <library> linux '<part of the name>'`. If it is gone, report the entry. |
+| `no symbol "..."` | The Linux symbol is not in this build: the function was renamed or removed. | Search for it: `gamedata-utils symbols <dir> <library> linux '<part of the name>'`. If it is gone, report the entry. |
 | `only weak evidence for the Windows counterpart of ...` | The tool has candidates but no proof. | [signatures.md](reference/signatures.md), "When the result is weak". |
 | `nothing points to a Windows counterpart of ...` | No evidence. The function may be inlined on Windows (it then does not exist as a function). | [signatures.md](reference/signatures.md), "When find finds nothing". |
 | `... is in the binary N times: it has no unique signature` | The function is byte for byte like others. No signature can single it out. | [signatures.md](reference/signatures.md), "When there is no unique signature". |
@@ -166,15 +170,15 @@ Tell the user, in this order:
 
 ```
 gamedata-check [--write]     <dir> <file>
-gamedata-windows propose     <dir> <file>
-gamedata-windows find        <dir> <library> <windows|windows64> <linux-symbol>
-gamedata-windows vtable      <dir> <library> <windows|windows64> <class> [<regex>]
-gamedata-windows disassemble <dir> <library> <platform> <function> [<first-offset> [<last-offset>]]
-gamedata-windows signature   <dir> <library> <windows|windows64> <address>
-gamedata-windows scan        <dir> <library> <windows|windows64> <signature>
-gamedata-windows symbols     <dir> <library> <linux|linux64> <regex>
-gamedata-windows strings     <dir> <library> <platform> <regex>
-gamedata-windows xrefs       <dir> <library> <platform> <function or variable>
+gamedata-utils propose       <dir> <file>
+gamedata-utils find          <dir> <library> <windows|windows64> <linux-symbol>
+gamedata-utils vtable        <dir> <library> <windows|windows64> <class> [<regex>]
+gamedata-utils disassemble   <dir> <library> <platform> <function> [<first-offset> [<last-offset>]]
+gamedata-utils signature     <dir> <library> <windows|windows64> <address>
+gamedata-utils scan          <dir> <library> <windows|windows64> <signature>
+gamedata-utils symbols       <dir> <library> <linux|linux64> <regex>
+gamedata-utils strings       <dir> <library> <platform> <regex>
+gamedata-utils xrefs         <dir> <library> <platform> <function or variable>
 ```
 
 - `<library>` is `engine` or `server`: the `"library"` key of the signature entry (`server` when it has none).

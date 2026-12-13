@@ -78,7 +78,7 @@ the recipe computes its `"offset"` or first `"read"`.
 
 ## Writing a pattern
 
-The pattern is a regular expression over the Windows listing that `gamedata-windows disassemble` prints (the text
+The pattern is a regular expression over the Windows listing that `gamedata-utils disassemble` prints (the text
 after the bytes column, one instruction per line, lines joined by `\n`).
 
 - Anchor on landmarks, which the listing shows by name: `call \[Msg\]`, `push "item_whitelist"`,
