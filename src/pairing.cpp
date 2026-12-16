@@ -15,6 +15,10 @@ std::string thunk_target(const std::string &symbol) {
 	return underscore == std::string::npos ? symbol : "_Z" + symbol.substr(underscore + 1);
 }
 
+bool names_method(const std::vector<std::string> &names, const std::string &method) {
+	return std::any_of(names.begin(), names.end(), [&](const std::string &name) { return thunk_target(name) == method; });
+}
+
 namespace {
 
 // Where the parameters start in a demangled function: the first "(" outside

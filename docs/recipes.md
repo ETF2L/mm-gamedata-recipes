@@ -72,6 +72,7 @@ A recipe applies to every game section of the gamedata file (`"tf"`, `"#default"
 | `library` | both | yes | `"engine"` for `engine_srv.so`, `"server"` for `server_srv.so` |
 | `vtable` | vtable | yes | The class whose vtable to read: a plain class name (`"CNetChan"`) or the vtable's `_ZTV` symbol |
 | `method` | vtable | yes | The mangled name of the function in the slot you want |
+| `part` | vtable | no | The base class whose part of the class has the vtable to count in: a plain class name (`"IClient"`) or the base's `_ZTI` symbol. Default: the primary vtable |
 | `function` | member | yes | The mangled name of the function to disassemble |
 | `pattern` | member | yes | A regular expression over the function's disassembly, with a capture group |
 | `nth` | member | no | Which match counts, from 1. Without it, the pattern must match exactly once |
@@ -79,7 +80,7 @@ A recipe applies to every game section of the gamedata file (`"tf"`, `"#default"
 | `value` | member | no | What the match yields: `"number"` (default), `"position"` or `"operand"` |
 | `games` | both | no | The game sections the recipe applies to. Default: all |
 
-A recipe is either a vtable recipe (`vtable` and `method`) or a member recipe (`function` and `pattern`). Mixing keys
+A recipe is either a vtable recipe (`vtable` and `method`, and `part` if needed) or a member recipe (`function` and `pattern`). Mixing keys
 of both kinds is an error, and so is any key not in this table. (One exception: a `linux` or `linux64` key nested
 inside a platform table is ignored.) A recipe file with an error is rejected as a whole.
 
@@ -102,7 +103,7 @@ How the index is found:
 - The vtable is the symbol `_ZTV<length><class>`, here `_ZTV11CBaseServer`. A plain class name is turned into that
   symbol. For a class in a namespace or a template, give the `_ZTV` symbol itself.
 - The index counts the slots of the **primary** vtable, starting with 0 at the slot right after the typeinfo pointer.
-  The secondary vtables of other base classes are not searched.
+  The vtables of other base classes count only with [`part`](#the-vtable-of-a-second-base-part).
 - A slot matches when the function it points to has the name in `method`. Aliases count, so a method that the linker
   merged with another function still matches by either name.
 
@@ -131,6 +132,34 @@ method  = "_ZN11CHLTVClient20ExecuteStringCommandEPKc"
 **Folded functions.** When several empty functions were folded into one by the linker, the method fills several slots
 and the recipe fails with "fills slots ... (functions folded into one)". Use the vtable of a class that overrides the
 method instead.
+
+### The vtable of a second base: part
+
+A class with several base classes has a vtable for each base's part of the object. A plugin that holds the object
+through a second base, such as the `IClient` that `CBaseClient` implements after `IGameEventListener2`, calls through
+that part's vtable, and the gamedata file has the index there. `part` names the base:
+
+```toml
+["CBaseClient::GetPlayerSlot"]
+library = "engine"
+vtable  = "CBaseClient"
+part    = "IClient"
+method  = "_ZNK11CBaseClient13GetPlayerSlotEv"
+```
+
+- The tool finds where the base's part starts in the class from the class's typeinfo, also for a base of a base
+  (`CGameClient`'s `IClient` part comes from `CBaseClient`). A base of the part's own base starts at the same place
+  and names the same vtable (`INetChannelHandler` here).
+- The index counts the slots of that part's vtable, from 0 like the primary one.
+- `method` names the function itself. Where the class overrides it, the part's slot holds a thunk to it
+  (`_ZThn4_NK11CBaseClient13GetPlayerSlotEv`, "non-virtual thunk to ..."), which matches as well.
+- A `part` that is no base of the class, a virtual base, or a base the class holds at two places is an error.
+  `part` naming the primary base counts in the primary vtable.
+
+GCC also gives a method that overrides a function of a second base a slot in the class's primary vtable, so the
+recipe without `part` gives another number: 3 for `GetPlayerSlot`, the index for a `CBaseClient` pointer. Which one is
+right depends on the pointer the plugin calls with; the gamedata file's value tells you. `gamedata-utils vtable` and
+`xrefs` name the base of each Linux vtable of a second base they show (see [gamedata-utils](gamedata-utils.md)).
 
 ## Member recipes
 

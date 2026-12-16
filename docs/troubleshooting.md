@@ -48,7 +48,7 @@ gamedata-check: gamedata/mystats.games.recipes.toml: recipe "CBaseClient::m_NetC
 | `"library" is missing` | Every recipe needs `library`, at the top or in each platform table |
 | `unknown library "<name>" (known: engine, server)` | `library` must be `"engine"` or `"server"` |
 | `give either "vtable" and "method" or "function" and "pattern"` | The recipe has keys of both kinds, or of neither. With platform tables, remember that their keys add to the top-level ones |
-| `a vtable recipe needs "vtable" and "method"` | One of the two is missing |
+| `a vtable recipe needs "vtable" and "method"` | One of the two is missing; `part` alone makes a vtable recipe |
 | `a member recipe needs "function" and "pattern"` | One of the two is missing. `nth`, `add` and `value` alone make a member recipe |
 | `"pattern" is not a valid regex: <why> at offset <n>` | PCRE2 cannot compile the pattern. The offset counts bytes from the pattern's start |
 | `"pattern" needs a capture group around the value` | Put parentheses around the number: `(0x[0-9a-f]+)` |
@@ -56,6 +56,7 @@ gamedata-check: gamedata/mystats.games.recipes.toml: recipe "CBaseClient::m_NetC
 | `"nth" must be a whole number from 1 to <max>` | `nth` counts from 1 |
 | `"add" must be a whole number` | `add` must be a whole number, not a string or a number with a fractional part |
 | `"vtable" must be a plain class name or a _ZTV symbol, not "<name>"` | For a class in a namespace or a template, give the vtable's mangled `_ZTV` symbol |
+| `"part" must be a plain class name or a _ZTI symbol, not "<name>"` | For a base in a namespace or a template, give its mangled `_ZTI` symbol |
 | `"<key>" must be a non-empty string` | A string key is empty or not a string |
 | `"linux" must be a table` / `"linux64" must be a table` | Write `linux = { ... }` or a `["CBaseClient::m_NetChannel".linux]` subtable |
 | `must be a table` (as `recipe "<name>" #<n>: must be a table`) | An element of a `[[...]]` array is not a table |
@@ -110,7 +111,15 @@ These appear as `failed` lines in the report. Only the value concerned fails.
 | Message | Cause and fix |
 |---|---|
 | `<method> is not in the primary vtable <_ZTV...>` | The class neither declares nor inherits that method in its primary vtable, or the class overrides it and `method` names the base class's version. Use the overriding function's name, or another class |
-| `<method> fills slots <a>, <b> of <_ZTV...> (functions folded into one); use the vtable of a class that overrides it` | The linker merged identical functions, so the name appears in several slots. Pick a class whose vtable has its own version of the method |
+| `<method> is not in the primary vtable <_ZTV...>; it is at index <n> of the vtable of the <Base> part: add part = "<Base>"` | The method is only in the vtable of a second base's part, as a function the class inherits from that base without overriding it. If the file's value is that index, add the [`part`](recipes.md#the-vtable-of-a-second-base-part) the message names |
+| `<method> is not in the primary vtable <_ZTV...>; it is at index <n> of the vtable of the part at +<offset>, which no base names` | The method is only in the vtable of a part that no base names alone (a base the class holds twice). No recipe can count there |
+| `<method> is not in the vtable of the <Base> part of <_ZTV...>` | That part's vtable has no slot of the method. Check that the method belongs to that base, or drop `part` |
+| `<Base> is no base class of <Class>` | `part` names a class that `<Class>` does not inherit from, directly or through others. Check the name with `gamedata-utils vtable`, which names the part of each vtable |
+| `<Base> is a virtual base of <Class>: its part has no fixed place, so no recipe can count in its vtable` | Virtual inheritance places the part differently in each class; no recipe can compute its index |
+| `<Class> holds <Base> more than once (at +<a>, +<b>), so it names no single part` | Two bases of the class each inherit `<Base>`. Name the base in between, which starts the part you want |
+| `the binary has no typeinfo <_ZTI...>, which names the bases of <Class>` | Without the class's typeinfo the tool cannot find its parts. Use a subclass that has one |
+| `<_ZTV...> has no vtable for its part at +<n>` | The class has no vtable at the place where the base starts. The base declares no virtual function of its own: use the base whose part has the method |
+| `<method> fills slots <a>, <b> of the primary vtable <_ZTV...> (functions folded into one); use the vtable of a class that overrides it` (with `part`: `of the vtable of the <Base> part of <_ZTV...>`) | The linker merged identical functions, so the name appears in several slots. Pick a class whose vtable has its own version of the method |
 | `<_ZTV...> has no typeinfo pointer, so its slots cannot be told apart` | The vtable symbol is not a regular vtable. Check the class name |
 | `no symbol <_ZTV...>` | The class has no vtable in this binary, or the name is wrong. Abstract classes sometimes have none: use a concrete subclass |
 
@@ -210,7 +219,8 @@ Lines of `gamedata-check` for the Windows values of recipes with [Windows tables
 | `failed ... "via_pattern" in sub_A marks "<instruction>", which calls no function directly` | The capture group is not on a `call` or `jmp` to a function | Put the group on the call: `(call) ` |
 | `failed ... pattern ... matched <n> times` | As for Linux patterns, see [Failed values: patterns](#failed-values-patterns) | Print the Windows listing with `gamedata-utils disassemble` and adjust |
 | `failed ... the translation of <vtable> gives <n> slots, which no Windows vtable of <class> has` | The vtable rules do not explain this class | Drop the Windows table, take the index from `gamedata-utils vtable` after confirming the function, and maintain it by hand |
-| `failed ... has no slot in the Windows vtable of <class>` | The method overrides a function of a second base class | See [vtable](gamedata-utils.md#vtable-indices-on-both-systems) |
+| `failed ... has no slot in the Windows vtable of <class>` | The method overrides a function of a second base class: Windows has it only in that base's vtable | If the message ends with `add part = "<Base>" to count in that base's vtable`, the file's Windows value counts there only when the plugin calls the method through that base: compare the file's Linux value with the indices `gamedata-utils vtable` gives, and add the [`part`](recipes.md#the-vtable-of-a-second-base-part) when it is the part's. Otherwise see [vtable](gamedata-utils.md#vtable-indices-on-both-systems) |
+| `failed ... <method> fills <n> slots of <vtable>, not one` (`<vtable>` may be `the <Base> part of <_ZTV...>`) | The vtable (of the part) has no slot of the method, or several | Check `method` and `part` with `gamedata-utils vtable` |
 | `failed ... its signature "<name>" must match once in sub_A, at or before the place the recipe finds` | A patch or address counts from its signature, which is missing, broken or of another function | Give the signature a recipe (`--write` then writes it first), or fix it by hand |
 | `failed ... its recipe finds it <n> bytes (...) into sub_A, but the file has no "<platform>" section for it` | The recipe found the place, but the patch or address has no Windows section | Add the section with `"verify"` and `"patch"`, then run `--write` |
 | `failed ... at <position>: the verify bytes are not there (byte <n> differs)` / `at <position>: the patch ends inside an instruction` | The patch's bytes do not fit the instruction at the place | Take `"verify"` and the length of `"patch"` from the Windows listing |

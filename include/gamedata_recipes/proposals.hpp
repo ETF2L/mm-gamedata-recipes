@@ -28,7 +28,10 @@ namespace gamedata_recipes {
 struct VtableRecipe {
 	Library library;
 	std::string class_name;
-	std::string method; // the Linux symbol in the slot
+	std::string method; // the Linux symbol of the function in the slot
+	// The base whose part's vtable holds the slot, as "part" names it; none:
+	// the primary vtable.
+	std::optional<std::string> part = {};
 };
 
 // The member recipe of an offset that a getter returns or a setter stores

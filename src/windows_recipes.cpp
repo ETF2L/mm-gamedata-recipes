@@ -140,6 +140,39 @@ const Function &called_at(const WindowsPair &pair, const CallSite &site) {
 	return *called;
 }
 
+// The slots of a Linux vtable that hold the method, or a thunk that adjusts
+// "this" for it.
+std::vector<std::size_t> slots_holding(const Vtable &vtable, const std::string &method) {
+	std::vector<std::size_t> slots;
+	for (std::size_t index = 0; index < vtable.slots.size(); ++index) {
+		if (names_method(vtable.slots[index].names, method)) {
+			slots.push_back(index);
+		}
+	}
+	return slots;
+}
+
+// "the IClient part of _ZTV11CBaseClient", for messages.
+std::string part_label(const std::string &part_typeinfo, const std::string &vtable_symbol) {
+	return "the " + readable_class(part_typeinfo) + " part of " + vtable_symbol;
+}
+
+// For a method without a slot in the primary Windows vtable: the "part"
+// whose vtable has it on both systems; empty when there is none.
+std::string hint_to_part(const ElfImage &linux_image, const VtableStep &step, const std::vector<VtablePair> &pairs) {
+	const std::vector<BasePart> parts = base_parts(linux_image, "_ZTI" + step.vtable_symbol.substr(4));
+	for (const VtablePair &each : pairs) {
+		const std::vector<std::size_t> slots = slots_holding(each.linux_vtable, step.method);
+		const BasePart *part = part_at(parts, each.linux_vtable.offset);
+		if (each.linux_vtable.offset == 0 || slots.size() != 1 || part == nullptr ||
+		    !each.accounts_for_every_slot() || !each.windows_index_of(slots.front())) {
+			continue;
+		}
+		return "; add part = \"" + part_key_of(*part) + "\" to count in that base's vtable";
+	}
+	return {};
+}
+
 } // namespace
 
 const Function &windows_function(const WindowsPair &pair, const FunctionRef &function,
@@ -159,34 +192,37 @@ const Function &windows_function(const WindowsPair &pair, const FunctionRef &fun
 }
 
 long windows_vtable_index(const WindowsPair &pair, const VtableStep &step) {
+	const ElfImage *linux_image = pair.linux_binary.binary.elf();
+	if (linux_image == nullptr) {
+		throw RecipeError("the Windows binary's partner is no Linux binary");
+	}
 	const std::string class_name = class_of_symbol(step.vtable_symbol);
 	const std::vector<VtablePair> pairs = pair_class_vtables(class_name, pair.linux_binary.translator,
 	                                                         pair.linux_binary.classes, pair.windows.classes);
 	if (pairs.empty() || pairs.front().linux_vtable.offset != 0) {
 		throw RecipeError("the Linux binary has no vtable " + step.vtable_symbol);
 	}
-	const VtablePair &primary = pairs.front();
-	const Vtable *vtable = &primary.linux_vtable;
-	std::vector<std::size_t> slots;
-	for (std::size_t index = 0; index < vtable->slots.size(); ++index) {
-		const auto &names = vtable->slots[index].names;
-		if (std::find(names.begin(), names.end(), step.method) != names.end()) {
-			slots.push_back(index);
-		}
+	const std::uint64_t offset =
+	    step.part_typeinfo ? part_offset(*linux_image, step.vtable_symbol, *step.part_typeinfo) : 0;
+	const auto chosen = std::find_if(pairs.begin(), pairs.end(),
+	                                 [&](const VtablePair &each) { return each.linux_vtable.offset == offset; });
+	if (chosen == pairs.end()) {
+		throw RecipeError(step.vtable_symbol + " has no vtable for its part at +" + std::to_string(offset));
 	}
+	const std::string where = offset == 0 ? step.vtable_symbol : part_label(*step.part_typeinfo, step.vtable_symbol);
+	const std::vector<std::size_t> slots = slots_holding(chosen->linux_vtable, step.method);
 	if (slots.size() != 1) {
-		throw RecipeError(step.method + " fills " + std::to_string(slots.size()) + " slots of " + step.vtable_symbol +
-		                  ", not one");
+		throw RecipeError(step.method + " fills " + std::to_string(slots.size()) + " slots of " + where + ", not one");
 	}
-	if (!primary.accounts_for_every_slot()) {
-		throw RecipeError("the translation of " + step.vtable_symbol + " gives " +
-		                  std::to_string(primary.windows_order.size()) + " slots, which no Windows vtable of " +
-		                  class_name + " has");
+	if (!chosen->accounts_for_every_slot()) {
+		throw RecipeError("the translation of " + where + " gives " + std::to_string(chosen->windows_order.size()) +
+		                  " slots, which no Windows vtable of " + class_name + " has");
 	}
-	const auto index = primary.windows_index_of(slots.front());
+	const auto index = chosen->windows_index_of(slots.front());
 	if (!index) {
 		throw RecipeError(step.method + " has no slot in the Windows vtable of " + class_name +
-		                  ": it overrides a function of a second base class and is in that base's vtable only");
+		                  ": it overrides a function of a second base class and is in that base's vtable only" +
+		                  hint_to_part(*linux_image, step, pairs));
 	}
 	return static_cast<long>(*index);
 }

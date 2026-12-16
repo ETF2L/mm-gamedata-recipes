@@ -237,6 +237,18 @@ int disassemble(ServerBinaries &binaries, const std::vector<std::string> &args) 
 	return kExitOk;
 }
 
+// The base whose part a Linux vtable of a second base belongs to, as a
+// recipe's "part" names it; empty for the primary vtable, for a Windows
+// binary, and when no base names the part alone.
+std::string part_of(const Binary &binary, const Vtable &vtable) {
+	const auto typeinfo = typeinfo_symbol_of(vtable.class_name);
+	if (vtable.offset == 0 || binary.elf() == nullptr || !typeinfo) {
+		return {};
+	}
+	const BasePart *part = part_at(base_parts(*binary.elf(), *typeinfo), vtable.offset);
+	return part != nullptr ? part->class_name : std::string();
+}
+
 int vtable(ServerBinaries &binaries, const std::vector<std::string> &args) {
 	const Library library = parse_library_argument(args[1]);
 	const Platform windows_platform = parse_windows_platform(args[2]);
@@ -281,8 +293,11 @@ int vtable(ServerBinaries &binaries, const std::vector<std::string> &args) {
 			continue;
 		}
 		is_reliable = is_reliable && pair.accounts_for_every_slot();
+		const std::string part = part_of(linux_side.binary, linux_vtable);
 		std::printf("vtable     %s, %s (Linux at +%llu%s)\n", class_name.c_str(),
-		            linux_vtable.offset == 0 ? "primary" : "of a second or later base class",
+		            linux_vtable.offset == 0 ? "primary"
+		            : part.empty()           ? "of a second or later base class"
+		                                     : (part + " part").c_str(),
 		            static_cast<unsigned long long>(linux_vtable.offset),
 		            windows_vtable != nullptr
 		                ? (", Windows at +" + std::to_string(windows_vtable->offset)).c_str()
@@ -410,8 +425,11 @@ int xrefs(ServerBinaries &binaries, const std::vector<std::string> &args) {
 	for (const Vtable &vtable : loaded.classes.vtables()) {
 		for (std::size_t index = 0; index < vtable.slots.size(); ++index) {
 			if (target_function != nullptr && vtable.slots[index].function == target) {
-				std::printf("in vtable        %s%s, index %zu\n", vtable.class_name.c_str(),
-				            vtable.offset != 0 ? (" at +" + std::to_string(vtable.offset)).c_str() : "", index);
+				const std::string part = part_of(loaded.binary, vtable);
+				const std::string where = vtable.offset == 0 ? ""
+				                          : part.empty()     ? " at +" + std::to_string(vtable.offset)
+				                                             : ", " + part + " part";
+				std::printf("in vtable        %s%s, index %zu\n", vtable.class_name.c_str(), where.c_str(), index);
 			}
 		}
 	}

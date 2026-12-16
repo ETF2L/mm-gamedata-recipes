@@ -107,7 +107,9 @@ std::optional<long> linux_value_of(const Step &step, Platform platform, StepRead
 }
 
 Step vtable_step(const VtableRecipe &recipe) {
-	return Step{recipe.library, VtableStep{*vtable_symbol_of(recipe.class_name), recipe.method}};
+	return Step{recipe.library,
+	            VtableStep{*vtable_symbol_of(recipe.class_name), recipe.method,
+	                       recipe.part ? typeinfo_symbol_of(*recipe.part) : std::nullopt}};
 }
 
 // The file's value of the group on a platform, as its section's reader
@@ -161,7 +163,7 @@ std::optional<long> windows_index_of(const VtableRecipe &recipe, Platform platfo
 		return std::nullopt;
 	}
 	try {
-		return windows_vtable_index(*pair, VtableStep{*symbol, recipe.method});
+		return windows_vtable_index(*pair, std::get<VtableStep>(vtable_step(recipe).how));
 	} catch (const RecipeError &) {
 		return std::nullopt;
 	}
@@ -193,28 +195,58 @@ std::string method_of(const std::string &name) {
 	return scope == std::string::npos ? name : name.substr(scope + 2);
 }
 
+// The symbol of the function of the name's method in the vtable's slot: of
+// the function itself where the slot holds a thunk to it; none when the
+// slot holds no function of that name.
+std::optional<std::string> method_in_slot(const Vtable &vtable, std::size_t slot, const std::string &method) {
+	if (slot >= vtable.slots.size()) {
+		return std::nullopt;
+	}
+	const auto &names = vtable.slots[slot].names;
+	const auto slot_symbol = std::find_if(names.begin(), names.end(),
+	                                      [&](const std::string &each) { return method_name(each) == method; });
+	return slot_symbol != names.end() ? std::optional<std::string>(thunk_target(*slot_symbol)) : std::nullopt;
+}
+
 // The vtable recipes whose slot at the value index holds a function of the
-// name's method, in the Linux classes given.
+// name's method, in the Linux classes given: those of primary vtables
+// first, then those of the parts of second bases, which the image's
+// typeinfo names. A part comes after the primary vtable of its class, which
+// may have the method at the same index: GCC gives an override of a second
+// base's function a slot there too, which MSVC does not, so on Windows only
+// the part can have it.
 std::vector<VtableRecipe> vtable_candidates(const std::string &name, long index, Library library,
-                                            const Classes &classes) {
+                                            const Classes &classes, const ElfImage &image) {
 	std::vector<VtableRecipe> found;
 	if (index < 0) {
 		return found;
 	}
 	const std::string method = method_of(name);
+	const auto slot = static_cast<std::size_t>(index);
+	std::vector<std::string> named_classes;
 	for (const std::string &class_name : candidate_classes(name, classes)) {
-		const Vtable *vtable = classes.primary_of(class_name);
-		const auto slot = static_cast<std::size_t>(index);
 		// A recipe names a class by its plain name.
 		const auto symbol = vtable_symbol_of(class_name);
-		if (vtable == nullptr || slot >= vtable->slots.size() || !symbol || *symbol == class_name) {
-			continue;
+		if (symbol && *symbol != class_name) {
+			named_classes.push_back(class_name);
 		}
-		const auto &names = vtable->slots[slot].names;
-		const auto slot_symbol = std::find_if(names.begin(), names.end(),
-		                                      [&](const std::string &each) { return method_name(each) == method; });
-		if (slot_symbol != names.end()) {
-			found.push_back(VtableRecipe{library, class_name, *slot_symbol});
+	}
+	for (const std::string &class_name : named_classes) {
+		const Vtable *vtable = classes.primary_of(class_name);
+		const auto symbol = vtable != nullptr ? method_in_slot(*vtable, slot, method) : std::nullopt;
+		if (symbol) {
+			found.push_back(VtableRecipe{library, class_name, *symbol});
+		}
+	}
+	for (const std::string &class_name : named_classes) {
+		const std::vector<BasePart> parts = base_parts(image, *typeinfo_symbol_of(class_name));
+		for (const Vtable *vtable : classes.of_class(class_name)) {
+			const BasePart *part = vtable->offset != 0 ? part_at(parts, vtable->offset) : nullptr;
+			const auto symbol = part != nullptr ? method_in_slot(*vtable, slot, method) : std::nullopt;
+			if (!symbol) {
+				continue;
+			}
+			found.push_back(VtableRecipe{library, class_name, *symbol, part_key_of(*part)});
 		}
 	}
 	return found;
@@ -223,8 +255,9 @@ std::vector<VtableRecipe> vtable_candidates(const std::string &name, long index,
 // An offset named "Class::Method" or "Method" is a vtable index on Windows
 // when the Linux vtable of the class (or of a class it inherits from; for a
 // bare method, of any class) has a function of that name at the file's
-// Linux value, and the Windows index can be computed. Bare methods must give
-// one Windows index whatever the class.
+// Linux value, and the Windows index can be computed: the first candidate
+// that gives one counts, a primary vtable before a part. Bare methods must
+// give one Windows index whatever the class.
 std::optional<VtableRecipe> windows_vtable_recipe_of(const ValueGroup &group, Platform platform,
                                                      ServerBinaries &binaries) {
 	const OffsetEntry *const *reference = linux_reference(group.by_platform, platform);
@@ -247,7 +280,8 @@ std::optional<VtableRecipe> windows_vtable_recipe_of(const ValueGroup &group, Pl
 		std::optional<long> windows_index;
 		bool agrees = true;
 		for (const VtableRecipe &recipe :
-		     vtable_candidates(group.name, linux_value, library, pair->linux_binary.classes)) {
+		     vtable_candidates(group.name, linux_value, library, pair->linux_binary.classes,
+		                       *pair->linux_binary.binary.elf())) {
 			const auto computed = windows_index_of(recipe, platform, binaries);
 			if (!computed) {
 				continue;
@@ -280,7 +314,8 @@ std::optional<VtableRecipe> linux_vtable_recipe_of(const ValueGroup &group, Plat
 		if (binary == nullptr) {
 			continue;
 		}
-		for (const VtableRecipe &recipe : vtable_candidates(group.name, *value, library, binary->classes)) {
+		for (const VtableRecipe &recipe :
+		     vtable_candidates(group.name, *value, library, binary->classes, *binary->binary.elf())) {
 			if (computes_file_value(vtable_step(recipe), group, platform, reader)) {
 				return recipe;
 			}
@@ -762,11 +797,14 @@ std::string vtable_index_text(const Proposal &proposal) {
 		return unprovable_lines(proposal) + "\n";
 	}
 	const VtableRecipe &recipe = *proposal.vtable;
+	const std::string vtable_of =
+	    recipe.part ? recipe.class_name + "'s " + readable_class(*recipe.part) + " part" : recipe.class_name;
 	std::string text = table_head(proposal, "The index of " + demangled(recipe.method) + " in the vtable of " +
-	                                            recipe.class_name) +
+	                                            vtable_of) +
 	                   games_line(proposal) + "library   = " + quoted(proposal.library) + "\n" +
-	                   "vtable    = " + quoted(recipe.class_name) + "\n" + "method    = " + quoted(recipe.method) +
-	                   "\n";
+	                   "vtable    = " + quoted(recipe.class_name) + "\n" +
+	                   (recipe.part ? "part      = " + quoted(*recipe.part) + "\n" : std::string()) +
+	                   "method    = " + quoted(recipe.method) + "\n";
 	for (const Platform platform : proposal.linux_tables) {
 		text += platform_key_column(platform) + "{}\n";
 	}

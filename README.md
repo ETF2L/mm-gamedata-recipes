@@ -13,8 +13,8 @@ new binaries into a disassembler, finds the right places again and copies the ne
 The work is the same every time. You look for the same function, the same instruction and the same constant. This
 project lets you write that search down once, as a **recipe**, and have a tool repeat it on every new build:
 
-- A **vtable recipe** names a class and a method. The index is read from the symbol table that ships with the Linux
-  server binaries.
+- A **vtable recipe** names a class and a method, and the base class whose part has the vtable when it is not the
+  class's first. The index is read from the symbol table that ships with the Linux server binaries.
 - A **member recipe** names a function and a regular expression over its disassembly. The number comes from a capture
   group of that expression.
 

@@ -30,7 +30,8 @@ windows64 = {}
 ```
 
 Copy it into the recipe file. `gamedata-check --write` then writes the Windows index, and checks the Linux index
-with the same recipe.
+with the same recipe. A recipe with a `part` line counts in the vtable of that base's part of the class (see "The row
+says no slot in this Windows vtable" below); copy it the same way.
 
 ## When propose prints no recipe
 
@@ -64,7 +65,11 @@ The name does not tell the class (`"GiveNamedItem"`), or it is not spelled like 
    that does not match; report the entry.
 
 4. Write the vtable recipe with what the row shows: the class of the table (`vtable`) and the symbol in brackets
-   (`method`):
+   (`method`). If the table's `vtable` line names a part (`vtable     CBaseClient, IClient part (...)`), add
+   `part = "IClient"`, and take the symbol in brackets without its `Thn<number>_` (`_ZThn4_N11CBaseClient...`
+   becomes `_ZN11CBaseClient...`, `_ZThn12_N13CHLTVDirector...` becomes `_ZN13CHLTVDirector...`): `method` names the
+   function, not the thunk. A table whose `vtable` line says
+   `of a second or later base class` names no part: report the entry with the row.
 
    ```toml
    ["GiveNamedItem"]
@@ -94,20 +99,36 @@ The function overrides a function of a second base class. Linux lists it in the 
 Windows only in the vtable of that base, which the same command prints further down:
 
 ```
-vtable     CBaseClient, of a second or later base class (Linux at +4, Windows at +4)
+vtable     CBaseClient, IClient part (Linux at +4, Windows at +4)
 linux  windows  windows function  linux function
-31     30       sub_100822e0      non-virtual thunk to CBaseClient::ClientPrintf(char const*, ...)  [...]
+31     30       sub_100822e0      non-virtual thunk to CBaseClient::ClientPrintf(char const*, ...)  [_ZThn4_N11CBaseClient12ClientPrintfEPKcz]
 ```
 
 Which table counts depends on which pointer the plugin calls the function with, and the gamedata file cannot tell
 you. Do this:
 
 - If the file's Linux value equals the `linux` column of the row in the **second** table (31 here), the plugin uses
-  that base's pointer, and the Windows value is that row's `windows` column (30). No recipe computes an index in
-  the vtable of a second base: report the entry with that row.
+  that base's pointer, and the Windows value is that row's `windows` column (30). Write the recipe with the part the
+  table names (step 4 above), which computes both:
+
+  ```toml
+  ["CBaseClient::ClientPrintf"]
+  library   = "engine"
+  vtable    = "CBaseClient"
+  part      = "IClient"
+  method    = "_ZN11CBaseClient12ClientPrintfEPKcz"
+  windows   = {}
+  windows64 = {}
+  ```
+
+  If the name has a Linux recipe without `part` already, replace it with this one: both give the file's Linux value.
 - If the file's Linux value equals the row in the **primary** table (24 here), there is no Windows index for the
-  same pointer. Write no Windows table and report: "CBaseClient::ClientPrintf is at index 30 of the vtable at +4
-  on Windows only; the plugin has to call it through that base".
+  same pointer. Write no Windows table and report: "CBaseClient::ClientPrintf is at index 30 of the vtable of the
+  IClient part on Windows only; the plugin has to call it through that base". `gamedata-check` says the same for a
+  Windows table without `part`: "has no slot in the Windows vtable ...; add part = "IClient" ...". Do not add the
+  `part` then: it would change the Linux value.
+- If the two indices are the same number, write the recipe with the part, as in the first case: it gives the same
+  Linux value, and on Windows only the part has the function. `propose` does this by itself.
 
 ## Check
 

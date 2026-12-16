@@ -3,6 +3,7 @@
 #include "gamedata_recipes/recipes.hpp"
 
 #include "gamedata_recipes/disassembly.hpp"
+#include "gamedata_recipes/elf.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -237,6 +238,64 @@ void a_vtable_recipe_takes_windows_tables() {
 	CHECK_EQ(std::get<VtableStep>(recipes[0].platforms.at(Platform::Windows).readings.front().how).method, std::string("m"));
 }
 
+void parses_the_part_of_a_vtable_recipe() {
+	const auto recipes = parse_recipes("[\"a\"]\nlibrary = \"engine\"\nvtable = \"CBaseClient\"\npart = \"IClient\"\n"
+	                                   "method = \"m\"\nwindows = {}\n"
+	                                   "[\"b\"]\nlibrary = \"engine\"\nvtable = \"A\"\nmethod = \"m\"\n"
+	                                   "linux = { part = \"_ZTIN2ns1BE\" }\n");
+	const auto &a = std::get<VtableStep>(recipes[0].platforms.at(Platform::Windows).readings.front().how);
+	CHECK(a.part_typeinfo == std::optional<std::string>("_ZTI7IClient"));
+	const auto &b = std::get<VtableStep>(recipes[1].platforms.at(Platform::Linux).readings.front().how);
+	CHECK(b.part_typeinfo == std::optional<std::string>("_ZTIN2ns1BE"));
+	CHECK(std::get<VtableStep>(recipes[0].platforms.at(Platform::Linux64).readings.front().how).part_typeinfo ==
+	      std::optional<std::string>("_ZTI7IClient"));
+	// Without "part" in its table, the primary vtable.
+	const auto plain = parse_recipes("[\"c\"]\nlibrary = \"engine\"\nvtable = \"A\"\nmethod = \"m\"\n");
+	CHECK(!std::get<VtableStep>(plain[0].platforms.at(Platform::Linux).readings.front().how).part_typeinfo);
+
+	const std::string head = "[\"a\"]\nlibrary = \"engine\"\n";
+	CHECK_THROWS(parse_recipes(head + "vtable = \"A\"\nmethod = \"m\"\npart = \"ns::B\"\n"), RecipeError,
+	             "\"part\" must be a plain class name or a _ZTI symbol");
+	CHECK_THROWS(parse_recipes(head + "part = \"B\"\nmethod = \"m\"\n"), RecipeError,
+	             "a vtable recipe needs \"vtable\" and \"method\"");
+	CHECK_THROWS(parse_recipes(head + "function = \"f\"\npattern = '(a)'\npart = \"B\"\n"), RecipeError,
+	             "give either");
+}
+
+// In the test library, Client is laid out like CBaseClient: Listener's
+// part first (~, ~, Fire, Heard, then Slot), then Interface's (~, ~,
+// Start, a thunk to Slot), which starts where Handler's does.
+void a_vtable_recipe_counts_in_a_part() {
+	const ElfImage image = ElfImage::read_file(GDR_TEST_BINARY);
+	const auto step = [](const char *vtable, const char *method, std::optional<std::string> part) {
+		return VtableStep{vtable, method, std::move(part)};
+	};
+	CHECK_EQ(evaluate_vtable(step("_ZTV6Client", "_ZN6Client4SlotEv", std::nullopt), image), 4L);
+	CHECK_EQ(evaluate_vtable(step("_ZTV6Client", "_ZN6Client4SlotEv", "_ZTI9Interface"), image), 3L);
+	CHECK_EQ(evaluate_vtable(step("_ZTV6Client", "_ZN6Client4SlotEv", "_ZTI7Handler"), image), 3L);
+	CHECK_EQ(evaluate_vtable(step("_ZTV6Client", "_ZN6Client4FireEv", "_ZTI8Listener"), image), 2L);
+	// Through a class in between, and to a function the class overrides.
+	CHECK_EQ(evaluate_vtable(step("_ZTV10GameClient", "_ZN6Client4SlotEv", "_ZTI9Interface"), image), 3L);
+	CHECK_EQ(evaluate_vtable(step("_ZTV10GameClient", "_ZN10GameClient5StartEv", "_ZTI9Interface"), image), 2L);
+	CHECK_EQ(evaluate_vtable(step("_ZTV10GameClient", "_ZN10GameClient5StartEv", std::nullopt), image), 5L);
+}
+
+void says_why_a_part_does_not_count() {
+	const ElfImage image = ElfImage::read_file(GDR_TEST_BINARY);
+	// Client does not override Start: only Interface's part has it.
+	CHECK_THROWS(evaluate_vtable(VtableStep{"_ZTV6Client", "_ZN7Handler5StartEv"}, image), RecipeError,
+	             "_ZN7Handler5StartEv is not in the primary vtable _ZTV6Client; it is at index 2 of the vtable of the "
+	             "Interface part: add part = \"Interface\"");
+	CHECK_THROWS(evaluate_vtable(VtableStep{"_ZTV6Client", "_ZN6Client4FireEv", "_ZTI9Interface"}, image),
+	             RecipeError, "_ZN6Client4FireEv is not in the vtable of the Interface part of _ZTV6Client");
+	CHECK_THROWS(evaluate_vtable(VtableStep{"_ZTV6Client", "m", "_ZTI4Base"}, image), RecipeError,
+	             "Base is no base class of Client");
+	CHECK_THROWS(evaluate_vtable(VtableStep{"_ZTV5Twice", "m", "_ZTI8Listener"}, image), RecipeError,
+	             "Twice holds Listener more than once (at +0, +");
+	CHECK_THROWS(evaluate_vtable(VtableStep{"_ZTV6Shared", "m", "_ZTI8Listener"}, image), RecipeError,
+	             "Listener is a virtual base of Shared");
+}
+
 void rejects_windows_keys_that_do_not_fit() {
 	const std::string head = "[\"m\"]\nlibrary = \"engine\"\n";
 	CHECK_THROWS(parse_recipes(head + "function = \"f\"\npattern = '(a)'\ntext = \"t\"\n"), RecipeError,
@@ -304,6 +363,9 @@ int main() {
 	RUN_TEST(windows_tables_add_platforms_without_limiting_linux);
 	RUN_TEST(a_windows_table_without_a_pattern_is_a_signature);
 	RUN_TEST(a_vtable_recipe_takes_windows_tables);
+	RUN_TEST(parses_the_part_of_a_vtable_recipe);
+	RUN_TEST(a_vtable_recipe_counts_in_a_part);
+	RUN_TEST(says_why_a_part_does_not_count);
 	RUN_TEST(rejects_windows_keys_that_do_not_fit);
 	RUN_TEST(a_member_recipe_reads_the_captured_number);
 	RUN_TEST(a_position_recipe_gives_the_instruction_of_the_group);

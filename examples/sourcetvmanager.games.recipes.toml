@@ -55,8 +55,8 @@ method = "_ZN8CNetChan10SendNetMsgER11INetMessagebb"
 windows = {}
 windows64 = {}
 
-# The CHLTVServer indices are those of its IServer part, a secondary vtable
-# laid out like CBaseServer's primary one, which has the same slots.
+# The CHLTVServer indices are those of its CBaseServer part, the IServer
+# that SourceTV Manager holds, which is not CHLTVServer's primary vtable.
 
 ["CBaseServer::BroadcastPrintf"]
 library = "engine"
@@ -67,30 +67,35 @@ windows64 = {}
 
 ["CHLTVServer::ConnectClient"]
 library = "engine"
-vtable = "CBaseServer"
-method = "_ZN11CBaseServer13ConnectClientER8netadr_siiiiPKcS3_S3_i"
+vtable = "CHLTVServer"
+part = "CBaseServer"
+method = "_ZN11CHLTVServer13ConnectClientER8netadr_siiiiPKcS3_S3_i"
 windows = {}
 windows64 = {}
 
 ["CHLTVServer::RejectConnection"]
+# CHLTVServer does not override it.
 library = "engine"
-vtable = "CBaseServer"
+vtable = "CHLTVServer"
+part = "CBaseServer"
 method = "_ZN11CBaseServer16RejectConnectionERK8netadr_siPKc"
 windows = {}
 windows64 = {}
 
 ["CHLTVServer::GetChallengeType"]
 library = "engine"
-vtable = "CBaseServer"
-method = "_ZN11CBaseServer16GetChallengeTypeER8netadr_s"
+vtable = "CHLTVServer"
+part = "CBaseServer"
+method = "_ZN11CHLTVServer16GetChallengeTypeER8netadr_s"
 windows = {}
 windows64 = {}
 
 # "CHLTVServer::Shutdown" names an offset and a signature: a table each.
 [["CHLTVServer::Shutdown"]]
 library = "engine"
-vtable = "CBaseServer"
-method = "_ZN11CBaseServer8ShutdownEv"
+vtable = "CHLTVServer"
+part = "CBaseServer"
+method = "_ZN11CHLTVServer8ShutdownEv"
 windows = {}
 windows64 = {}
 

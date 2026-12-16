@@ -56,6 +56,42 @@ static void reads_linux_base_classes() {
 	CHECK_EQ(derived.front(), std::string("Derived"));
 }
 
+// The parts of Client and GameClient: Listener first, Interface and its own
+// base Handler one pointer further.
+static void reads_base_parts() {
+	const ElfImage image = ElfImage::read_file(GDR_TEST_BINARY);
+	const std::uint64_t second = image.pointer_size();
+	const std::vector<BasePart> client = base_parts(image, "_ZTI6Client");
+	CHECK_EQ(client.size(), std::size_t{3});
+	if (client.size() == 3) {
+		CHECK(client[0].class_name == "Listener" && client[0].offset == 0 && client[0].depth == 1);
+		CHECK(client[1].class_name == "Interface" && client[1].offset == second && client[1].depth == 1);
+		CHECK(client[2].class_name == "Handler" && client[2].offset == second && client[2].depth == 2);
+		CHECK_EQ(client[2].typeinfo, std::string("_ZTI7Handler"));
+	}
+	const std::vector<BasePart> game_client = base_parts(image, "_ZTI10GameClient");
+	CHECK_EQ(game_client.size(), std::size_t{4});
+	CHECK_EQ(part_at(game_client, second)->class_name, std::string("Interface"));
+	CHECK_EQ(part_at(game_client, 0)->class_name, std::string("Client"));
+	CHECK(part_at(game_client, 3 * second) == nullptr);
+	CHECK(base_parts(image, "_ZTI4Base").empty());
+	CHECK(base_parts(image, "_ZTI7Nothing").empty());
+}
+
+// Listener names no part of Twice, which holds it twice, and has no fixed
+// place in Shared.
+static void names_only_parts_of_one_base() {
+	const ElfImage image = ElfImage::read_file(GDR_TEST_BINARY);
+	const std::uint64_t second = image.pointer_size();
+	const std::vector<BasePart> twice = base_parts(image, "_ZTI5Twice");
+	CHECK_EQ(part_at(twice, 0)->class_name, std::string("Left"));
+	CHECK_EQ(part_at(twice, second)->class_name, std::string("Right"));
+	const std::vector<BasePart> shared = base_parts(image, "_ZTI6Shared");
+	CHECK_EQ(shared.size(), std::size_t{1});
+	CHECK(!shared.empty() && shared.front().is_virtual);
+	CHECK(part_at(shared, 0) == nullptr);
+}
+
 // A Windows binary names the class of a vtable through the locator in
 // front of it, which points to the class's type descriptor.
 static void reads_windows_vtables() {
@@ -118,6 +154,8 @@ int main() {
 	RUN_TEST(names_classes);
 	RUN_TEST(reads_linux_vtables);
 	RUN_TEST(reads_linux_base_classes);
+	RUN_TEST(reads_base_parts);
+	RUN_TEST(names_only_parts_of_one_base);
 	RUN_TEST(reads_windows_vtables);
 	RUN_TEST(reads_64bit_windows_vtables);
 	return gdr_test::exit_code();

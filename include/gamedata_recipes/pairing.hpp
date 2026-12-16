@@ -38,6 +38,10 @@ std::string method_signature(const std::string &symbol);
 // for: "_Z<rest>". The symbol itself when it is no such thunk.
 std::string thunk_target(const std::string &symbol);
 
+// Whether one of a slot's names is the method's symbol, or a thunk that
+// adjusts "this" for it.
+bool names_method(const std::vector<std::string> &names, const std::string &method);
+
 // The signature without its parameters: "Teleport", "~".
 std::string method_name(const std::string &symbol);
 

@@ -545,6 +545,14 @@ const RelocationTarget *ElfImage::relocation_at(std::uint64_t address) const {
 	return found == relocations_.end() ? nullptr : &found->second;
 }
 
+std::vector<std::string> ElfImage::pointee_names(std::uint64_t address) const {
+	const RelocationTarget *target = relocation_at(address);
+	if (target == nullptr) {
+		return {};
+	}
+	return target->address ? names_at(*target->address) : std::vector<std::string>{target->undefined_symbol};
+}
+
 std::uint64_t ElfImage::read_pointer(std::uint64_t address) const {
 	const auto bytes = bytes_at(address, pointer_size());
 	std::uint64_t value = 0;

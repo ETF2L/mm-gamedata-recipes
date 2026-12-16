@@ -2,8 +2,10 @@
 
 #include "gamedata_recipes/recipes.hpp"
 
+#include "gamedata_recipes/classes.hpp"
 #include "gamedata_recipes/disassembly.hpp"
 #include "gamedata_recipes/elf.hpp"
+#include "gamedata_recipes/pairing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
 
 #define TOML_ENABLE_FORMATTERS 0
@@ -23,9 +26,9 @@ namespace {
 
 // Constant-initialised, so that recipes can be parsed while the globals of
 // other translation units are initialised.
-constexpr std::array<std::string_view, 13> kStepKeys = {"library", "vtable",   "method",      "function", "text",
-                                                        "pattern", "nth",      "add",         "value",    "via",
-                                                        "via_text", "via_pattern", "via_nth"};
+constexpr std::array<std::string_view, 14> kStepKeys = {"library", "vtable",   "method",      "part",    "function",
+                                                        "text",    "pattern",  "nth",         "add",     "value",
+                                                        "via",     "via_text", "via_pattern", "via_nth"};
 constexpr std::string_view kGamesKey = "games";
 
 bool is_step_key(std::string_view key) {
@@ -33,7 +36,8 @@ bool is_step_key(std::string_view key) {
 }
 
 struct Fields {
-	std::optional<std::string> library, vtable, method, function, text, pattern, value, via, via_text, via_pattern;
+	std::optional<std::string> library, vtable, method, part, function, text, pattern, value, via, via_text,
+	    via_pattern;
 	std::optional<unsigned> nth, via_nth;
 	std::optional<std::int64_t> add;
 	// "via" as a table: the calling function is itself named by a call.
@@ -109,9 +113,9 @@ void read_fields(const std::string &recipe, const toml::table &table, Fields &fi
 		if (key == "via" && node.is_table()) {
 			Fields nested;
 			read_fields(recipe, *node.as_table(), nested, true);
-			const bool only_names_a_call = !nested.library && !nested.vtable && !nested.method && !nested.function &&
-			                               !nested.text && !nested.pattern && !nested.nth && !nested.add &&
-			                               !nested.value;
+			const bool only_names_a_call = !nested.library && !nested.vtable && !nested.method && !nested.part &&
+			                               !nested.function && !nested.text && !nested.pattern && !nested.nth &&
+			                               !nested.add && !nested.value;
 			if (!only_names_a_call) {
 				fail(recipe, "a table as \"via\" takes \"via\", \"via_text\", \"via_pattern\" and \"via_nth\" only");
 			}
@@ -130,6 +134,7 @@ void read_fields(const std::string &recipe, const toml::table &table, Fields &fi
 		auto &field = key == "library" ? fields.library
 		              : key == "vtable" ? fields.vtable
 		              : key == "method" ? fields.method
+		              : key == "part" ? fields.part
 		              : key == "function" ? fields.function
 		              : key == "text" ? fields.text
 		              : key == "via" ? fields.via
@@ -145,6 +150,14 @@ std::string vtable_symbol(const std::string &recipe, const std::string &vtable) 
 	const auto symbol = vtable_symbol_of(vtable);
 	if (!symbol) {
 		fail(recipe, "\"vtable\" must be a plain class name or a _ZTV symbol, not \"" + vtable + "\"");
+	}
+	return *symbol;
+}
+
+std::string typeinfo_symbol(const std::string &recipe, const std::string &part) {
+	const auto symbol = typeinfo_symbol_of(part);
+	if (!symbol) {
+		fail(recipe, "\"part\" must be a plain class name or a _ZTI symbol, not \"" + part + "\"");
 	}
 	return *symbol;
 }
@@ -191,7 +204,7 @@ FunctionRef make_function_ref(const std::string &recipe, const Fields &fields) {
 
 // Whether the fields are those of a vtable recipe, or of a member recipe.
 bool has_vtable_keys(const Fields &fields) {
-	return fields.vtable || fields.method;
+	return fields.vtable || fields.method || fields.part;
 }
 
 bool has_member_keys(const Fields &fields) {
@@ -237,7 +250,11 @@ Step make_step(const std::string &recipe, const Fields &fields, Platform platfor
 		if (!fields.vtable || !fields.method) {
 			fail(recipe, "a vtable recipe needs \"vtable\" and \"method\"");
 		}
-		return {library, VtableStep{vtable_symbol(recipe, *fields.vtable), *fields.method}};
+		std::optional<std::string> part;
+		if (fields.part) {
+			part = typeinfo_symbol(recipe, *fields.part);
+		}
+		return {library, VtableStep{vtable_symbol(recipe, *fields.vtable), *fields.method, std::move(part)}};
 	}
 	if ((!fields.function && !fields.text && !has_call_site_keys(fields)) || !fields.pattern) {
 		fail(recipe, is_windows(platform) ? "a member recipe needs \"function\", \"text\" or \"via\", and \"pattern\""
@@ -343,17 +360,6 @@ Recipe make_recipe(const std::string &name, const toml::node &node,
 	return recipe;
 }
 
-// The names of what the pointer at that address points to once loaded:
-// the symbols at a target inside the object, or the undefined symbol it
-// names. None when no relocation fills it.
-std::vector<std::string> relocated_names_at(const ElfImage &image, std::uint64_t address) {
-	const RelocationTarget *target = image.relocation_at(address);
-	if (target == nullptr) {
-		return {};
-	}
-	return target->address ? image.names_at(*target->address) : std::vector<std::string>{target->undefined_symbol};
-}
-
 bool is_typeinfo_pointer(const std::vector<std::string> &names) {
 	return std::any_of(names.begin(), names.end(), [](const std::string &name) { return name.rfind("_ZTI", 0) == 0; });
 }
@@ -402,17 +408,139 @@ long operand_position_of(const PatternMatch &match, const FunctionListing &listi
 	return static_cast<long>(instruction.position + offsets.front());
 }
 
+// A _ZTV or _ZTI symbol as a recipe names it: such a symbol as it is, a
+// plain class name mangled; none for anything else.
+std::optional<std::string> class_symbol_of(const std::string &prefix, const std::string &name) {
+	if (name.rfind(prefix, 0) == 0) {
+		return name;
+	}
+	if (!is_plain_class_name(name)) {
+		return std::nullopt;
+	}
+	return prefix + std::to_string(name.size()) + name;
+}
+
+// A vtable of a vtable group, in words from the group's symbol: where its
+// slots begin and end, and the offset of its part in the class.
+struct GroupVtable {
+	std::uint64_t first_slot;
+	std::uint64_t end;
+	std::uint64_t offset;
+};
+
+// The vtables of a vtable group (Itanium ABI), the primary first. Each one
+// starts with the vcall and vbase offsets (virtual bases only), the offset
+// to the top of the object (the negative of its part's offset) and the
+// typeinfo pointer; its slots follow from the address point on, up to the
+// next vtable's typeinfo pointer. Empty without a typeinfo pointer.
+std::vector<GroupVtable> vtables_of_group(const ElfImage &image, const Symbol &vtable) {
+	const unsigned pointer = image.pointer_size();
+	const std::uint64_t word_count = vtable.size / pointer;
+	const auto word_address = [&](std::uint64_t word) { return vtable.address + word * pointer; };
+	std::vector<std::uint64_t> typeinfo_words;
+	for (std::uint64_t word = 0; word < word_count; ++word) {
+		if (is_typeinfo_pointer(image.pointee_names(word_address(word)))) {
+			typeinfo_words.push_back(word);
+		}
+	}
+	std::vector<GroupVtable> vtables;
+	for (std::size_t i = 0; i < typeinfo_words.size(); ++i) {
+		const std::uint64_t typeinfo_word = typeinfo_words[i];
+		const std::uint64_t end = i + 1 < typeinfo_words.size() ? typeinfo_words[i + 1] : word_count;
+		std::uint64_t offset = 0;
+		if (typeinfo_word > 0) {
+			const std::uint8_t *data = image.data_at(word_address(typeinfo_word - 1), pointer);
+			std::uint64_t offset_to_top = 0;
+			for (unsigned byte = pointer; data != nullptr && byte-- > 0;) {
+				offset_to_top = offset_to_top << 8 | data[byte];
+			}
+			const std::uint64_t mask = pointer == 8 ? ~std::uint64_t{0} : 0xffffffffu;
+			offset = (0 - offset_to_top) & mask;
+		}
+		vtables.push_back({typeinfo_word + 1, end, offset});
+	}
+	return vtables;
+}
+
+// The indices of the vtable's slots that hold the method, or a thunk that
+// adjusts "this" for it. A slot without a relocation holds nothing.
+std::vector<long> slots_holding(const ElfImage &image, const Symbol &symbol, const GroupVtable &vtable,
+                                const std::string &method) {
+	std::vector<long> found;
+	for (std::uint64_t word = vtable.first_slot; word < vtable.end; ++word) {
+		if (names_method(image.pointee_names(symbol.address + word * image.pointer_size()), method)) {
+			found.push_back(static_cast<long>(word - vtable.first_slot));
+		}
+	}
+	return found;
+}
+
+// For a method the primary vtable lacks: where in the vtable of another
+// part it is, and the "part" that counts there; empty when it is in none.
+std::string hint_to_part(const ElfImage &image, const VtableStep &step, const Symbol &symbol,
+                         const std::vector<GroupVtable> &vtables) {
+	for (const GroupVtable &vtable : vtables) {
+		const std::vector<long> found = slots_holding(image, symbol, vtable, step.method);
+		if (vtable.offset == 0 || found.size() != 1) {
+			continue;
+		}
+		const std::vector<BasePart> parts = base_parts(image, "_ZTI" + step.vtable_symbol.substr(4));
+		const BasePart *part = part_at(parts, vtable.offset);
+		const std::string index = std::to_string(found.front());
+		if (part == nullptr) {
+			return "; it is at index " + index + " of the vtable of the part at +" + std::to_string(vtable.offset) +
+			       ", which no base names";
+		}
+		return "; it is at index " + index + " of the vtable of the " + part->class_name +
+		       " part: add part = \"" + part_key_of(*part) + "\"";
+	}
+	return {};
+}
+
 } // namespace
 
 std::optional<std::string> vtable_symbol_of(const std::string &vtable) {
-	if (vtable.rfind("_ZTV", 0) == 0) {
-		return vtable;
+	return class_symbol_of("_ZTV", vtable);
+}
+
+std::optional<std::string> typeinfo_symbol_of(const std::string &part) {
+	return class_symbol_of("_ZTI", part);
+}
+
+std::uint64_t part_offset(const ElfImage &image, const std::string &vtable_symbol, const std::string &part_typeinfo) {
+	const std::string class_typeinfo = "_ZTI" + vtable_symbol.substr(4);
+	if (part_typeinfo == class_typeinfo) {
+		return 0;
 	}
-	if (vtable.empty() ||
-	    vtable.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
-		return std::nullopt;
+	const std::string class_name = readable_class(class_typeinfo);
+	const std::string base_name = readable_class(part_typeinfo);
+	if (image.symbols().count(class_typeinfo) == 0) {
+		throw RecipeError("the binary has no typeinfo " + class_typeinfo + ", which names the bases of " +
+		                  class_name);
 	}
-	return "_ZTV" + std::to_string(vtable.size()) + vtable;
+	std::set<std::uint64_t> offsets;
+	for (const BasePart &part : base_parts(image, class_typeinfo)) {
+		if (part.typeinfo != part_typeinfo) {
+			continue;
+		}
+		if (part.is_virtual) {
+			throw RecipeError(base_name + " is a virtual base of " + class_name +
+			                  ": its part has no fixed place, so no recipe can count in its vtable");
+		}
+		offsets.insert(part.offset);
+	}
+	if (offsets.empty()) {
+		throw RecipeError(base_name + " is no base class of " + class_name);
+	}
+	if (offsets.size() > 1) {
+		std::string places;
+		for (const std::uint64_t offset : offsets) {
+			places += (places.empty() ? "+" : ", +") + std::to_string(offset);
+		}
+		throw RecipeError(class_name + " holds " + base_name + " more than once (at " + places +
+		                  "), so it names no single part");
+	}
+	return *offsets.begin();
 }
 
 std::vector<Recipe> parse_recipes(std::string_view toml_text) {
@@ -435,45 +563,33 @@ std::vector<Recipe> parse_recipes(std::string_view toml_text) {
 	return recipes;
 }
 
-// Itanium ABI: a vtable group starts with the primary vtable: vcall and
-// vbase offsets (virtual bases only), offset-to-top, the typeinfo pointer,
-// then the virtual function slots from the address point on. Secondary
-// vtables follow the same way, each with its own typeinfo pointer. A slot
-// without a relocation (a null entry) matches nothing.
 long evaluate_vtable(const VtableStep &step, const ElfImage &image) {
-	const Symbol &vtable = image.symbol(step.vtable_symbol);
-	const unsigned pointer = image.pointer_size();
-	const std::uint64_t word_count = vtable.size / pointer;
-	const auto word_address = [&](std::uint64_t word) { return vtable.address + word * pointer; };
-
-	std::uint64_t typeinfo_word = 0;
-	while (typeinfo_word < word_count && !is_typeinfo_pointer(relocated_names_at(image, word_address(typeinfo_word)))) {
-		++typeinfo_word;
-	}
-	if (typeinfo_word == word_count) {
+	const Symbol &symbol = image.symbol(step.vtable_symbol);
+	const std::vector<GroupVtable> vtables = vtables_of_group(image, symbol);
+	if (vtables.empty()) {
 		throw RecipeError(step.vtable_symbol + " has no typeinfo pointer, so its slots cannot be told apart");
 	}
-	const std::uint64_t address_point = typeinfo_word + 1;
-
-	std::vector<long> found;
-	for (std::uint64_t word = address_point; word < word_count; ++word) {
-		const auto names = relocated_names_at(image, word_address(word));
-		if (is_typeinfo_pointer(names)) {
-			break; // the next (secondary) vtable
-		}
-		if (std::find(names.begin(), names.end(), step.method) != names.end()) {
-			found.push_back(static_cast<long>(word - address_point));
-		}
+	const std::uint64_t offset = step.part_typeinfo ? part_offset(image, step.vtable_symbol, *step.part_typeinfo) : 0;
+	const auto vtable = std::find_if(vtables.begin(), vtables.end(),
+	                                 [&](const GroupVtable &each) { return each.offset == offset; });
+	const std::string where = step.part_typeinfo && offset != 0
+	                              ? "the vtable of the " + readable_class(*step.part_typeinfo) + " part of " +
+	                                    step.vtable_symbol
+	                              : "the primary vtable " + step.vtable_symbol;
+	if (vtable == vtables.end()) {
+		throw RecipeError(step.vtable_symbol + " has no vtable for its part at +" + std::to_string(offset));
 	}
+	const std::vector<long> found = slots_holding(image, symbol, *vtable, step.method);
 	if (found.empty()) {
-		throw RecipeError(step.method + " is not in the primary vtable " + step.vtable_symbol);
+		throw RecipeError(step.method + " is not in " + where +
+		                  (offset == 0 ? hint_to_part(image, step, symbol, vtables) : std::string()));
 	}
 	if (found.size() > 1) {
 		std::string slots;
 		for (const long slot : found) {
 			slots += (slots.empty() ? "" : ", ") + std::to_string(slot);
 		}
-		throw RecipeError(step.method + " fills slots " + slots + " of " + step.vtable_symbol +
+		throw RecipeError(step.method + " fills slots " + slots + " of " + where +
 		                  " (functions folded into one); use the vtable of a class that overrides it");
 	}
 	return found.front();

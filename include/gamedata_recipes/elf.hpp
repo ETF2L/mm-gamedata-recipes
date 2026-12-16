@@ -101,6 +101,11 @@ public:
 	// The relocation that fills the pointer at that address, if there is one.
 	const RelocationTarget *relocation_at(std::uint64_t address) const;
 
+	// The names of what the pointer at that address points to once loaded:
+	// the symbols at a target inside the object, or the undefined symbol it
+	// names. None when no relocation fills it.
+	std::vector<std::string> pointee_names(std::uint64_t address) const;
+
 private:
 	// A loaded segment's file contents, which lie within bytes_.
 	struct Segment {

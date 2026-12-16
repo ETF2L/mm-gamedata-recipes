@@ -6,6 +6,7 @@
 #include "pe_fixture.hpp"
 
 using namespace gamedata_recipes;
+using gdr_test::ClassesFixture;
 using gdr_test::CodeFixture;
 
 namespace {
@@ -110,11 +111,37 @@ void makes_the_signature_of_a_named_function() {
 
 } // namespace
 
+// The test library next to the DLL that lays out its classes Base and
+// Derived as MSVC does: Derived's second vtable, of its Other part, starts
+// with the thunk to Derived::Second.
+struct ClassBinaries {
+	AnalyzedBinary windows{Binary(PeImage::parse(ClassesFixture::make().build()))};
+	AnalyzedBinary linux_binary{Binary::read_file(GDR_TEST_BINARY)};
+	Counterparts counterparts{linux_binary, windows};
+	WindowsPair pair{windows, linux_binary, counterparts};
+};
+
+void translates_the_index_in_the_vtable_of_a_part() {
+	const ClassBinaries binaries;
+	CHECK_EQ(windows_vtable_index(binaries.pair, VtableStep{"_ZTV7Derived", "_ZN7Derived5ExtraEv"}), 6L);
+	// Base's part is the primary one.
+	CHECK_EQ(windows_vtable_index(binaries.pair, VtableStep{"_ZTV7Derived", "_ZN7Derived5ExtraEv", "_ZTI4Base"}), 6L);
+	CHECK_EQ(windows_vtable_index(binaries.pair, VtableStep{"_ZTV7Derived", "_ZN7Derived6SecondEv", "_ZTI5Other"}),
+	         0L);
+	CHECK_THROWS(windows_vtable_index(binaries.pair, VtableStep{"_ZTV7Derived", "_ZN7Derived6SecondEv"}), RecipeError,
+	             "_ZN7Derived6SecondEv has no slot in the Windows vtable of Derived: it overrides a function of a "
+	             "second base class and is in that base's vtable only; add part = \"Other\" to count in that "
+	             "base's vtable");
+	CHECK_THROWS(windows_vtable_index(binaries.pair, VtableStep{"_ZTV7Derived", "_ZN7Derived5ExtraEv", "_ZTI5Other"}),
+	             RecipeError, "fills 0 slots of the Other part of _ZTV7Derived, not one");
+}
+
 int main() {
 	RUN_TEST(names_a_function_by_its_text);
 	RUN_TEST(lists_landmarks_in_the_text);
 	RUN_TEST(reads_a_member_in_a_function_named_by_its_call);
 	RUN_TEST(finds_the_place_of_an_instruction);
 	RUN_TEST(makes_the_signature_of_a_named_function);
+	RUN_TEST(translates_the_index_in_the_vtable_of_a_part);
 	return gdr_test::exit_code();
 }

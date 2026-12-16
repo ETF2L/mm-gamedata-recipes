@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 namespace gamedata_recipes {
 
@@ -275,7 +276,139 @@ private:
 	}
 };
 
+// The bases of classes, from the typeinfo of an ELF image (Itanium ABI): an
+// __si_class_type_info names one base at offset 0 after the class's name; an
+// __vmi_class_type_info holds flags, a count and, per base, the pointer to
+// its typeinfo and its offset shifted left by 8 over its flags.
+class BaseReader {
+public:
+	explicit BaseReader(const ElfImage &image) : image_(image), pointer_size_(image.pointer_size()) {}
+
+	void add_bases(const std::string &typeinfo, const BasePart &of, std::vector<BasePart> &parts) const {
+		const auto symbol = image_.symbols().find(typeinfo);
+		if (symbol == image_.symbols().end() || of.depth >= kMaxDepth) {
+			return;
+		}
+		const std::uint64_t after_name = symbol->second.address + 2 * pointer_size_;
+		const std::string kind = typeinfo_kind(symbol->second.address);
+		if (kind.find("__si_class_type_info") != std::string::npos) {
+			add_base(typeinfo_at(after_name), 0, false, of, parts);
+			return;
+		}
+		if (kind.find("__vmi_class_type_info") == std::string::npos) {
+			return;
+		}
+		const auto count = number_at(after_name + 4, 4);
+		for (std::int64_t i = 0; count && i < *count && i < kMaxBases; ++i) {
+			const std::uint64_t entry = after_name + 8 + static_cast<std::uint64_t>(i) * 2 * pointer_size_;
+			const auto offset_and_flags = number_at(entry + pointer_size_, pointer_size_);
+			if (!offset_and_flags) {
+				continue;
+			}
+			constexpr std::int64_t kVirtualBase = 1;
+			const bool is_virtual = (*offset_and_flags & kVirtualBase) != 0;
+			add_base(typeinfo_at(entry), is_virtual ? 0 : *offset_and_flags >> 8, is_virtual, of, parts);
+		}
+	}
+
+private:
+	static constexpr unsigned kMaxDepth = 32;
+	static constexpr std::int64_t kMaxBases = 64;
+
+	const ElfImage &image_;
+	unsigned pointer_size_;
+
+	void add_base(const std::string &typeinfo, std::int64_t offset, bool is_virtual, const BasePart &of,
+	              std::vector<BasePart> &parts) const {
+		if (typeinfo.empty()) {
+			return;
+		}
+		const bool through_virtual = of.is_virtual || is_virtual;
+		BasePart part{typeinfo, class_of_symbol(typeinfo),
+		              through_virtual ? 0 : of.offset + static_cast<std::uint64_t>(offset), of.depth + 1,
+		              through_virtual};
+		parts.push_back(part);
+		add_bases(typeinfo, part, parts);
+	}
+
+	// A little-endian signed number of the size at the address.
+	std::optional<std::int64_t> number_at(std::uint64_t address, unsigned size) const {
+		const std::uint8_t *data = image_.data_at(address, size);
+		if (data == nullptr) {
+			return std::nullopt;
+		}
+		std::uint64_t value = 0;
+		for (unsigned i = size; i-- > 0;) {
+			value = value << 8 | data[i];
+		}
+		const unsigned bits = size * 8;
+		if (bits < 64 && (value >> (bits - 1)) != 0) {
+			value |= ~std::uint64_t{0} << bits;
+		}
+		return static_cast<std::int64_t>(value);
+	}
+
+	std::string typeinfo_at(std::uint64_t place) const {
+		for (const auto &name : image_.pointee_names(place)) {
+			if (starts_with(name, "_ZTI")) {
+				return name;
+			}
+		}
+		return {};
+	}
+
+	// The __cxxabiv1 class of the typeinfo: its first pointer leads two
+	// words into that class's vtable, or names the vtable when imported.
+	std::string typeinfo_kind(std::uint64_t address) const {
+		const RelocationTarget *target = image_.relocation_at(address);
+		if (target == nullptr) {
+			return {};
+		}
+		if (!target->address) {
+			return target->undefined_symbol;
+		}
+		for (const auto &name : image_.names_at(*target->address - 2 * pointer_size_)) {
+			if (starts_with(name, "_ZTV")) {
+				return name;
+			}
+		}
+		return {};
+	}
+};
+
 } // namespace
+
+std::vector<BasePart> base_parts(const ElfImage &image, const std::string &typeinfo_symbol) {
+	std::vector<BasePart> parts;
+	BaseReader(image).add_bases(typeinfo_symbol, BasePart{typeinfo_symbol, class_of_symbol(typeinfo_symbol), 0, 0, false},
+	                            parts);
+	return parts;
+}
+
+const BasePart *part_at(const std::vector<BasePart> &parts, std::uint64_t offset) {
+	const auto names_one_part = [&](const BasePart &candidate) {
+		return std::all_of(parts.begin(), parts.end(), [&](const BasePart &other) {
+			return other.typeinfo != candidate.typeinfo || (!other.is_virtual && other.offset == offset);
+		});
+	};
+	const BasePart *nearest = nullptr;
+	for (const BasePart &part : parts) {
+		const bool starts_there = !part.is_virtual && part.offset == offset;
+		if (starts_there && (nearest == nullptr || part.depth < nearest->depth) && names_one_part(part)) {
+			nearest = &part;
+		}
+	}
+	return nearest;
+}
+
+std::string part_key_of(const BasePart &part) {
+	return is_plain_class_name(part.class_name) ? part.class_name : part.typeinfo;
+}
+
+bool is_plain_class_name(const std::string &name) {
+	return !name.empty() &&
+	       name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == std::string::npos;
+}
 
 Classes Classes::read(const Binary &binary) {
 	Classes classes;
@@ -370,6 +503,11 @@ std::string class_of_symbol(const std::string &symbol) {
 	const std::string text = demangled(symbol);
 	const std::string prefix = is_vtable ? "vtable for " : "typeinfo for ";
 	return starts_with(text, prefix.c_str()) ? text.substr(prefix.size()) : std::string();
+}
+
+std::string readable_class(const std::string &symbol) {
+	const std::string name = class_of_symbol(symbol);
+	return name.empty() ? symbol : name;
 }
 
 std::string class_of_type_descriptor(const std::string &name) {

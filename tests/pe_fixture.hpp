@@ -342,10 +342,13 @@ struct CodeFixture64 {
 //   Base           ~Base, First, Over(float), Over(int), Middle, Last
 //   Derived        ~Derived, Derived::First, Over(float), Over(int), Middle, Last, Extra
 //   Derived at +8  a thunk to Derived::Second (sub ecx, 8 / jmp), ~Derived's thunk
+//   Mirror         ~Mirror
+//   Mirror at +4   ~Mirror's thunk, Mirror::Start, Mirror::Slot
 //
 // Function i is "mov eax, i / ret" at kFunctions + 16 * i: 0 ~Base, 1
 // Base::First, 2 Over(float), 3 Over(int), 4 Middle, 5 Last, 6 ~Derived,
-// 7 Derived::First, 8 Extra, 9 Derived::Second, 10 the destructor thunk.
+// 7 Derived::First, 8 Extra, 9 Derived::Second, 10 the destructor thunk,
+// 11 ~Mirror, 12 Mirror::Start, 13 Mirror::Slot, 14 ~Mirror's thunk.
 // A table in .rdata points to Derived::Second as well, as other code
 // would.
 struct ClassesFixture {
@@ -365,7 +368,7 @@ struct ClassesFixture {
 	// Which vtables to lay out: all three by default.
 	static PeFixture make(bool with_base = true, bool with_derived_primary = true, std::size_t base_slots = 6) {
 		PeFixture pe;
-		for (unsigned i = 0; i <= 10; ++i) {
+		for (unsigned i = 0; i <= 14; ++i) {
 			PeFixture::put(pe.text, 0x100 + 16 * i, std::vector<std::uint8_t>{0xb8, static_cast<std::uint8_t>(i), 0, 0, 0, 0xc3});
 		}
 		const std::uint32_t thunk = kSecondThunk - PeFixture::kImageBase;
@@ -377,6 +380,8 @@ struct ClassesFixture {
 		const std::uint32_t derived_descriptor = PeFixture::kData + 0x40;
 		PeFixture::put(pe.data, 0x18, std::string(".?AVBase@@"));
 		PeFixture::put(pe.data, 0x48, std::string(".?AVDerived@@"));
+		const std::uint32_t mirror_descriptor = PeFixture::kData + 0x70;
+		PeFixture::put(pe.data, 0x78, std::string(".?AVMirror@@"));
 		std::vector<VtableSpec> vtables;
 		if (with_base) {
 			std::vector<std::uint32_t> slots{function(0), function(1), function(2), function(3), function(4), function(5)};
@@ -390,6 +395,9 @@ struct ClassesFixture {
 		}
 		vtables.push_back(
 		    {PeFixture::kRdata + 0x140, derived_descriptor, 8, PeFixture::kRdata + 0x284, {kSecondThunk, function(10)}});
+		vtables.push_back({PeFixture::kRdata + 0x160, mirror_descriptor, 0, PeFixture::kRdata + 0x2c4, {function(11)}});
+		vtables.push_back({PeFixture::kRdata + 0x180, mirror_descriptor, 4, PeFixture::kRdata + 0x2e4,
+		                   {function(14), function(12), function(13)}});
 		for (const VtableSpec &vtable : vtables) {
 			PeFixture::put32(pe.rdata, vtable.locator_rva - PeFixture::kRdata + 4, vtable.offset);
 			pe.put_address(vtable.locator_rva + 12, PeFixture::kImageBase + vtable.descriptor_rva);

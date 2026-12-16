@@ -11,7 +11,9 @@
 //
 //   a vtable index:  library ("engine" or "server"), vtable (a class name
 //                    or a _ZTV symbol), method (the mangled name of the
-//                    function in the slot)
+//                    function in the slot), part (a base class name or a
+//                    _ZTI symbol: count in the vtable of the class's part
+//                    that base starts, not in the primary one)
 //   a member value:  library, function (mangled name), pattern, nth (which
 //                    match counts, from 1; without it the pattern must match
 //                    exactly once), add (added to the value, default 0),
@@ -36,7 +38,8 @@
 //     "via_text" names that one by a string, and a table as "via", with
 //     these same keys, by a call in turn) with "via_pattern", whose capture
 //     group begins in the line of the call, and "via_nth";
-//   - a vtable index is that of the Linux slot of "method", translated;
+//   - a vtable index is that of the Linux slot of "method" (in the
+//     vtable of "part"), translated;
 //   - the pattern of a member value is matched against the Windows listing
 //     of the function;
 //   - a table without "vtable" and "pattern" is a signature: the value of
@@ -63,6 +66,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -88,6 +92,9 @@ public:
 struct VtableStep {
 	std::string vtable_symbol; // _ZTV...
 	std::string method;
+	// The _ZTI symbol of the base whose part's vtable holds the slot; none:
+	// the primary vtable.
+	std::optional<std::string> part_typeinfo = {};
 };
 
 struct CallSite;
@@ -163,10 +170,20 @@ struct Recipe {
 // anything else.
 std::optional<std::string> vtable_symbol_of(const std::string &vtable);
 
+// The _ZTI symbol of a base as "part" names it, the same way.
+std::optional<std::string> typeinfo_symbol_of(const std::string &part);
+
+// Where the part of the vtable's class that the base starts lies in the
+// class. Throws RecipeError when the base is no base of the class, a
+// virtual one, or one the class holds more than once.
+std::uint64_t part_offset(const ElfImage &image, const std::string &vtable_symbol, const std::string &part_typeinfo);
+
 // Throws RecipeError naming the recipe and the key that is wrong.
 std::vector<Recipe> parse_recipes(std::string_view toml_text);
 
-// The index of the method's slot in the vtable. Throws RecipeError or
+// The index of the method's slot in the vtable, the primary one or that of
+// the step's part, where a slot holds the method or a thunk to it, which
+// adjusts "this" for the part. Throws RecipeError or
 // ElfError when the binary does not have what the step looks for.
 long evaluate_vtable(const VtableStep &step, const ElfImage &image);
 

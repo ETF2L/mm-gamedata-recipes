@@ -133,6 +133,24 @@ The Windows index is the Linux slot of `method`, translated by the rules by whic
 account for every slot of the Windows vtable, and when the method overrides a function of a second base class,
 which has no slot in the first vtable on Windows.
 
+With [`part`](recipes.md#the-vtable-of-a-second-base-part), the Linux slot is that of the part's vtable, and the
+Windows index is its slot in the Windows vtable of the same rank: the n-th vtable of the class on Linux pairs with the
+n-th on Windows, as `gamedata-utils vtable` shows them. The same index of `CBaseClient::GetPlayerSlot`, 15 on Linux,
+is 14 on Windows:
+
+```toml
+["CBaseClient::GetPlayerSlot"]
+library   = "engine"
+vtable    = "CBaseClient"
+part      = "IClient"
+method    = "_ZNK11CBaseClient13GetPlayerSlotEv"
+windows   = {}
+windows64 = {}
+```
+
+A method that overrides a function of a second base has a Windows slot only in that base's vtable. Without `part`,
+the step fails and names the `part` that has one, when the class has such a part.
+
 ## Member recipes and the Windows listing
 
 A member recipe's `pattern` is matched against the listing of the Windows function, which

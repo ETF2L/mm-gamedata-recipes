@@ -255,6 +255,66 @@ void a_linux_vtable_index_is_proposed_when_the_file_has_it() {
 	CHECK(linux_line != nullptr && linux_line->status == CheckLine::Status::Ok);
 }
 
+// GameClient is laid out like CGameClient: Client::Slot is at 3 in the
+// vtable of its Interface part, and in no primary vtable there.
+void a_linux_vtable_index_in_a_part_is_proposed() {
+	const Folder folder;
+	ServerBinaries binaries(folder.resolver());
+	const std::string gamedata = "\"Games\" { \"tf\" { \"Offsets\" { \"GameClient::Slot\" { \"linux\" \"3\" } } } }\n";
+	const auto proposals = propose_recipes(GamedataFile::parse(gamedata), {}, binaries, {Platform::Linux});
+	CHECK(proposals.size() == 1 && proposals.front().provable == std::set<Platform>{Platform::Linux});
+	if (proposals.size() != 1) {
+		return;
+	}
+	const std::string text = proposal_text(proposals.front());
+	CHECK_EQ(text, std::string("# The index of Client::Slot() in the vtable of GameClient's Interface part.\n"
+	                           "[\"GameClient::Slot\"]\n"
+	                           "library   = \"server\"\n"
+	                           "vtable    = \"GameClient\"\n"
+	                           "part      = \"Interface\"\n"
+	                           "method    = \"_ZN6Client4SlotEv\"\n\n"));
+	const auto lines = folder.check(gamedata, text);
+	const CheckLine *linux_line = line_of(lines, "GameClient::Slot", Platform::Linux);
+	CHECK(linux_line != nullptr && linux_line->status == CheckLine::Status::Ok);
+}
+
+// Derived::Second has a Windows slot only in the vtable of Derived's Other
+// part: the proposal counts there.
+void a_windows_vtable_index_in_a_part_is_proposed() {
+	const Folder folder;
+	ServerBinaries binaries(folder.resolver());
+	const std::string gamedata = "\"Games\" { \"tf\" { \"Offsets\" { \"Derived::Second\" { \"linux\" \"0\" } } } }\n";
+	const auto proposals = propose_recipes(GamedataFile::parse(gamedata), {}, binaries, {Platform::Windows});
+	CHECK(proposals.size() == 1 && proposals.front().provable == std::set<Platform>{Platform::Windows});
+	if (proposals.size() != 1) {
+		return;
+	}
+	const std::string text = proposal_text(proposals.front());
+	CHECK(text.find("vtable    = \"Derived\"\npart      = \"Other\"\nmethod    = \"_ZN7Derived6SecondEv\"\n"
+	                "windows   = {}\n") != std::string::npos);
+	const auto lines = folder.check(gamedata, text);
+	const CheckLine *windows = line_of(lines, "Derived::Second", Platform::Windows);
+	CHECK(windows != nullptr && windows->status == CheckLine::Status::Missing && windows->detail == "0");
+}
+
+// Mirror::Slot is at 3 in Mirror's primary vtable and in its Interface part
+// alike. On Windows only the part has it (at 2): that is the index proposed.
+void a_part_with_the_primary_index_gives_the_windows_index() {
+	const Folder folder;
+	ServerBinaries binaries(folder.resolver());
+	const std::string gamedata = "\"Games\" { \"tf\" { \"Offsets\" { \"Mirror::Slot\" { \"linux\" \"3\" } } } }\n";
+	const auto proposals = propose_recipes(GamedataFile::parse(gamedata), {}, binaries, {Platform::Windows});
+	CHECK(proposals.size() == 1 && proposals.front().provable == std::set<Platform>{Platform::Windows});
+	const std::string text = all_texts(proposals);
+	CHECK(text.find("vtable    = \"Mirror\"\npart      = \"Interface\"\nmethod    = \"_ZN6Mirror4SlotEv\"\n"
+	                "windows   = {}\n") != std::string::npos);
+	const auto lines = folder.check(gamedata, text);
+	const CheckLine *windows = line_of(lines, "Mirror::Slot", Platform::Windows);
+	CHECK(windows != nullptr && windows->status == CheckLine::Status::Missing && windows->detail == "2");
+	const CheckLine *linux_line = line_of(lines, "Mirror::Slot", Platform::Linux);
+	CHECK(linux_line != nullptr && linux_line->status == CheckLine::Status::Ok);
+}
+
 void one_table_serves_linux_and_windows() {
 	const Folder folder;
 	ServerBinaries binaries(folder.resolver());
@@ -595,6 +655,9 @@ int main() {
 	RUN_TEST(a_signature_is_proposed_in_the_library_sourcemod_reads_it_from);
 	RUN_TEST(a_section_other_than_tf_gets_its_games);
 	RUN_TEST(a_linux_vtable_index_is_proposed_when_the_file_has_it);
+	RUN_TEST(a_linux_vtable_index_in_a_part_is_proposed);
+	RUN_TEST(a_windows_vtable_index_in_a_part_is_proposed);
+	RUN_TEST(a_part_with_the_primary_index_gives_the_windows_index);
 	RUN_TEST(one_table_serves_linux_and_windows);
 	RUN_TEST(a_vtable_recipe_applies_only_to_the_linux_values_it_computes);
 	RUN_TEST(a_member_with_a_getter_or_setter_is_proposed);

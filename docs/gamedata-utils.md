@@ -132,9 +132,14 @@ What it can prove:
   table's. A Linux signature is a symbol: nothing to propose.
 - **A vtable index**: an offset (or a key with platform sections) named `Class::Method`, or only `Method`, whose Linux
   value in the file is the index of a function of that name in the Linux vtable of the class or of one it inherits
-  from (for a bare `Method`: of every class that has one there, which must agree on the Windows index). The table is a
-  complete [vtable recipe](recipes.md#vtable-recipes): one table for the Linux values and, with Windows tables, the
-  Windows ones. When it does not give the file's value on one of the Linux platforms, the table names the Linux
+  from (for a bare `Method`: of every class that has one there, which must agree on the Windows index). Primary
+  vtables come first; only then the vtable of a second base's part of the class, as for `CBaseClient::GetPlayerSlot`
+  at 15 in the vtable of `CBaseClient`'s `IClient` part, which gets a `part` line. For Windows, the first of them
+  that gives a Windows index counts. When a primary vtable has the function at the file's Linux index as well but no
+  Windows slot for it (GCC gives an override of a second base's function a slot in the primary vtable, MSVC does
+  not), the part's Windows index is the only one the function has there, and the part's recipe is proposed. The
+  table is a complete [vtable recipe](recipes.md#vtable-recipes): one table for the Linux values
+  and, with Windows tables, the Windows ones. When it does not give the file's value on one of the Linux platforms, the table names the Linux
   platforms it does give it on (`linux = {}`), so that it applies to those alone.
 - **A Linux member offset** of a member `Class::m_<prefix><Name>` (`m_iHealth`, `m_NetChannel`) whose class, or a
   class it inherits from, has a getter `Get<Name>`, `Is<Name>` or `<Name>` without parameters, or a setter
@@ -195,7 +200,15 @@ linux  windows  windows function  linux function
 ```
 
 Every vtable of the class, the primary one first, with the Linux index, the Windows index and the Windows function
-of each slot. The optional regular expression keeps only the rows it matches, ignoring case.
+of each slot. The optional regular expression keeps only the rows it matches, ignoring case. The vtable of a second
+base's part names that base, as a recipe's [`part`](recipes.md#the-vtable-of-a-second-base-part) does:
+
+```
+vtable     CBaseClient, IClient part (Linux at +4, Windows at +4)
+```
+
+When no base names the part alone (a base the class holds twice), or the class is in a namespace or a template, the
+line says `of a second or later base class`.
 
 The Linux vtables of a class pair with its Windows vtables rank by rank: the primary one with the Windows vtable at
 offset 0, the n-th one with the Windows vtable at the n-th offset. `no Windows vtable` means Windows has none at that
@@ -261,7 +274,21 @@ each place.
 | `strings <server-dir> <library> <platform> <regex>` | The texts in the binary that match, each with the functions that refer to it |
 | `xrefs <server-dir> <library> <platform> <function>` | The functions that call the function, jump to it or take its address, and the vtables it is in |
 
-Each prints at most 40 matches.
+Each prints at most 40 matches. `xrefs` on a Linux binary names the vtable of a second base's part by that base, as
+`part` names it, and otherwise (a base the class holds twice, a class in a namespace or a template) by its offset in
+the class. A Windows binary names no bases, so there it is always the
+offset. Linux, then Windows:
+
+```
+in vtable        CBaseClient, IClient part, index 15
+```
+
+```
+in vtable        CBaseClient at +4, index 14
+```
+
+A function that overrides one of a second base is in that part's vtable through a thunk: run `xrefs` on the thunk
+(`_ZThn4_...`, which `symbols` finds) to see that slot.
 
 ## Exit codes
 

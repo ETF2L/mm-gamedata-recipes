@@ -64,9 +64,12 @@ FunctionListing windows_pattern_listing(const WindowsPair &pair, const Function 
 const Function &windows_function(const WindowsPair &pair, const FunctionRef &function,
                                  std::string_view entry_symbol = {});
 
-// The index of the step's method in the Windows vtable of its class.
-// Throws RecipeError when the Linux vtable has no such slot, the slot has
-// none in the Windows vtable, or the translation does not account for
+// The index of the step's method in the Windows vtable of its class, or
+// with the step's part in the Windows vtable of the same rank as the Linux
+// vtable of that part. Throws RecipeError when the partner is no Linux
+// binary, the part cannot be found (see part_offset in recipes.hpp) or has
+// no vtable, the Linux vtable has no single slot of the method, the slot
+// has none in the Windows vtable, or the translation does not account for
 // every Windows slot.
 long windows_vtable_index(const WindowsPair &pair, const VtableStep &step);
 
